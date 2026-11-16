@@ -66,7 +66,7 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 | `bulkWrite(operations, options?)` | MongoDB bulk-write result |
 | `bulkSave(documents, options?)` | Bulk result for hydrated documents |
 
-`fetch`, `fetchAll`, `update`, and `upsert` return lean objects unless options specify `lean: false`. Lean reads skip virtuals, getters, defaults on reading, and toJSON/toObject transforms. `create` and `insertMany` always return hydrated documents.
+`fetch`, `fetchAll`, `update`, and `upsert` return lean objects unless options specify `lean: false`. Lean reads skip virtuals, getters, defaults on reading, and toJSON/toObject transforms. `create` and `insertMany` always return hydrated documents. With a session, including the one a transaction supplies, `create` saves several documents in series (`ordered: true`) unless options set `ordered` themselves.
 
 `update` returns the after document by default; use `returnDocument: "before"` when needed. It may take an aggregation update pipeline, as may updateOne and updateAll. Pipeline stages are not cast to the schema. Updates require opt-in `runValidators` where supported. `upsert` forces upsert true and returnDocument after. Literal object projections with `_id: 0` or false remove `_id` from inferred write results; inference does not precisely model every other projection.
 

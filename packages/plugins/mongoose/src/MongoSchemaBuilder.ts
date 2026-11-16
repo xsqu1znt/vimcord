@@ -380,23 +380,30 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Creates one or more documents.
-     * @param docs The documents to create
+     * Creates one hydrated document with validation and save middleware.
+     * @param doc The document to create
      * @param options The options to pass to Mongoose
      */
     async create(doc: CreateDocInput<Def, Opts>, options?: CreateOptions): Promise<HydDoc<Def, Opts>>;
-    /** Creates hydrated Mongoose documents with validation and save middleware. */
+    /**
+     * Creates hydrated documents with validation and save middleware. With a session, they save in series (`ordered: true`) unless `options.ordered` is set.
+     * @param docs The documents to create
+     * @param options The options to pass to Mongoose
+     */
     async create(docs: CreateDocInput<Def, Opts>[], options?: CreateOptions): Promise<HydDoc<Def, Opts>[]>;
-    /** Creates hydrated Mongoose documents with validation and save middleware. */
+    /** Creates one or more hydrated documents with validation and save middleware. */
     async create(
         docOrDocs: CreateDocInput<Def, Opts> | CreateDocInput<Def, Opts>[],
         options?: CreateOptions
     ): Promise<HydDoc<Def, Opts> | HydDoc<Def, Opts>[]> {
         const model = this.model;
         const docs = isDocumentArray(docOrDocs) ? docOrDocs : [docOrDocs];
+        const resolved = this.resolveOptions(options);
+        // Mongoose rejects several documents with a session unless they save in series.
+        const createOptions = resolved.session && resolved.ordered === undefined ? { ...resolved, ordered: true } : resolved;
         let created: HydDoc<Def, Opts>[];
         try {
-            created = await model.create(docs, this.resolveOptions(options));
+            created = await model.create(docs, createOptions);
         } finally {
             this.invalidateCache();
         }
