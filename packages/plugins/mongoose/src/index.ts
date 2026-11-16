@@ -177,7 +177,8 @@ export class MongoosePlugin extends VimcordPlugin {
 
             this.client?.logger.plugin.log(this.name, `Waiting for another runner to finish migration '${id}'`);
             for (;;) {
-                const record = await records.findOne({ _id: id });
+                // The primary, so a lagging secondary can't report a live claim as released.
+                const record = await records.findOne({ _id: id }, { readPreference: "primary" });
                 if (!record) break; // The owning runner released a failed claim; try to claim it.
                 if (record.ranAt) return false;
                 if (Date.now() >= deadline) {
