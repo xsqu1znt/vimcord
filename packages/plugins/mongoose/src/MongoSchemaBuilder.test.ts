@@ -820,6 +820,34 @@ describe("insert and delete cache invalidation", () => {
         expect(await CachedCooldowns.fetch({ key: "b" })).not.toBe(b);
     });
 
+    it("clears everything when writes name a setter-normalized key in a different spelling", async () => {
+        const builder = attach(
+            createMongoSchema(
+                "lowercaseKeys",
+                { key: { type: String, lowercase: true }, hits: { type: Number, default: 0 } },
+                { cache: { key: "key", ttl: 60_000 } }
+            )
+        );
+        await builder.deleteAll({});
+        await builder.insertMany([{ key: "alice" }, { key: "bob" }, { key: "carol" }, { key: "dave" }]);
+
+        await builder.fetch({ key: "alice" });
+        await builder.deleteAll({ key: { $eq: "ALICE" } });
+        expect(await builder.fetch({ key: "alice" })).toBeNull();
+
+        await builder.fetch({ key: "bob" });
+        await builder.delete({ key: "BOB" });
+        expect(await builder.fetch({ key: "bob" })).toBeNull();
+
+        await builder.fetch({ key: "carol" });
+        await builder.update({ key: "CAROL" }, { $set: { hits: 1 } });
+        expect(await builder.fetch({ key: "carol" })).toMatchObject({ hits: 1 });
+
+        const dave = await builder.fetch({ key: "dave" });
+        await builder.create({ key: "DAVE" });
+        expect(await builder.fetch({ key: "dave" })).not.toBe(dave);
+    });
+
     it("reads a dotted cache key from inserted documents and clears everything when one lacks it", async () => {
         const builder = attach(
             createMongoSchema(

@@ -184,6 +184,7 @@ export class MongoSchemaBuilder<
     private readonly cacheEntries = new Map<string, { value: unknown; expiresAt: number }>();
     private readonly inFlight = new Map<string, Promise<unknown>>();
     private cacheTimer: ReturnType<typeof setTimeout> | undefined;
+    private cacheKeySetters: boolean | undefined;
 
     constructor(
         collectionName: string,
@@ -309,10 +310,20 @@ export class MongoSchemaBuilder<
         for (const cacheKey of cacheKeys) this.clearCache(cacheKey);
     }
 
-    // Misses are never cached, so an insert can only change its own keys; unknown keys clear everything.
+    // Setters (`lowercase`, `trim`, a custom `set`) store a different spelling than the caller wrote; read on the first write, after schema plugins run.
+    private cacheKeyHasSetters(): boolean {
+        const key = this.options.cache?.key;
+        if (this.cacheKeySetters === undefined && key) {
+            const path = this.schema.path(key);
+            this.cacheKeySetters = "setters" in path && Array.isArray(path.setters) && path.setters.length > 0;
+        }
+        return this.cacheKeySetters ?? false;
+    }
+
+    // Misses are never cached, so an insert can only change its own keys; unknown or setter-normalized keys clear everything.
     private insertedCacheKeys(docs: readonly unknown[]): string[] | undefined {
         const key = this.options.cache?.key;
-        if (!key) return undefined;
+        if (!key || this.cacheKeyHasSetters()) return undefined;
 
         const cacheKeys: string[] = [];
         for (const doc of docs) {
@@ -323,10 +334,12 @@ export class MongoSchemaBuilder<
         return cacheKeys;
     }
 
-    // A direct value or `$eq` pins the filter to one cache key; extra predicates only narrow it, but a collation can match other spellings.
+    // A direct value or `$eq` pins the filter to one cache key; extra predicates only narrow it, but a collation or a setter-normalized key can match other spellings.
     private pinnedCacheKeys(filter: QueryFilter<LeanDoc<Def, Opts>>, collation: unknown): string[] | undefined {
         const key = this.options.cache?.key;
-        if (!key || !isPlainObject(filter) || collation || this.options.collation) return undefined;
+        if (!key || this.cacheKeyHasSetters() || !isPlainObject(filter) || collation || this.options.collation) {
+            return undefined;
+        }
 
         const condition = filter[key];
         const value = isPlainObject(condition) ? condition.$eq : condition;
