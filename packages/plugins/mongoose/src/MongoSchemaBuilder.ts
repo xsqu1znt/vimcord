@@ -271,21 +271,43 @@ export class MongoSchemaBuilder<
         return isCacheKeyValue(value) ? String(value) : undefined;
     }
 
-    private readonly invalidateCache = (filter?: QueryFilter<LeanDoc<Def, Opts>>): void => {
-        if (!this.options.cache) return;
-        sessionContext.getStore()?.writtenCaches.add(this.invalidateCache);
-        const cacheKey = this.getCacheKey(filter);
-        if (cacheKey === undefined) {
-            this.cacheEntries.clear();
-            this.inFlight.clear();
-            if (this.cacheTimer) clearTimeout(this.cacheTimer);
-            this.cacheTimer = undefined;
+    // Clears one cache key with its pending read, or the whole cache; transactions call it again after settling.
+    private readonly clearCache = (cacheKey?: string): void => {
+        if (cacheKey !== undefined) {
+            this.cacheEntries.delete(cacheKey);
+            this.inFlight.delete(cacheKey);
             return;
         }
 
-        this.cacheEntries.delete(cacheKey);
-        this.inFlight.delete(cacheKey);
+        this.cacheEntries.clear();
+        this.inFlight.clear();
+        if (this.cacheTimer) clearTimeout(this.cacheTimer);
+        this.cacheTimer = undefined;
     };
+
+    // Driver retries reuse the transaction context, so written keys accumulate across attempts.
+    private recordTransactionWrite(cacheKeys?: readonly string[]): void {
+        const written = sessionContext.getStore()?.writtenCaches;
+        if (!written) return;
+
+        const previous = written.get(this.clearCache);
+        if (!cacheKeys || previous === null) {
+            written.set(this.clearCache, null);
+            return;
+        }
+
+        const keys = previous ?? new Set<string>();
+        for (const cacheKey of cacheKeys) keys.add(cacheKey);
+        written.set(this.clearCache, keys);
+    }
+
+    /** Clears the cache keys a write may have changed, or everything without `cacheKeys`, and records them for an enclosing transaction. */
+    private invalidateCache(cacheKeys?: readonly string[]): void {
+        if (!this.options.cache) return;
+        this.recordTransactionWrite(cacheKeys);
+        if (!cacheKeys) return this.clearCache();
+        for (const cacheKey of cacheKeys) this.clearCache(cacheKey);
+    }
 
     private invalidateUpdateCache(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
@@ -301,7 +323,7 @@ export class MongoSchemaBuilder<
             !options?.collation &&
             !this.options.collation &&
             preservesCacheKey(update, key);
-        this.invalidateCache(targeted ? { [key]: value } : undefined);
+        this.invalidateCache(targeted ? [String(value)] : undefined);
     }
 
     // One unreferenced timer per builder removes expired one-time keys even when reads stop.
@@ -530,7 +552,8 @@ export class MongoSchemaBuilder<
             const result = await model.deleteOne(filter).setOptions(this.resolveOptions(options));
             return result;
         } finally {
-            this.invalidateCache(filter);
+            const cacheKey = this.getCacheKey(filter);
+            this.invalidateCache(cacheKey === undefined ? undefined : [cacheKey]);
         }
     }
 

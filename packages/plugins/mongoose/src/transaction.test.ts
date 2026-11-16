@@ -275,22 +275,60 @@ describe("transaction boundaries", () => {
 
 // Outside reads deliberately refill caches before the transaction settles.
 describe("transaction cache invalidation", () => {
-    it.each([false, true])("invalidates a different cached schema after settling (abort: %j)", async shouldAbort => {
-        await CachedRecords.fetch({ key: "counter" });
-        const result = await tryTransaction(() =>
-            useTransaction(async () => {
-                await CachedRecords.updateOne({ key: "counter" }, { $set: { count: 2 } });
-                expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: 2 });
-                expect(await CachedRecords.fetch({ key: "counter" }, undefined, { session: null })).toMatchObject({
-                    count: 1
+    it.each([false, true])(
+        "re-invalidates only the written key after settling, keeping other keys cached (abort: %j)",
+        async shouldAbort => {
+            await CachedRecords.create({ key: "other", count: 1 });
+            await CachedRecords.fetch({ key: "counter" });
+            const other = await CachedRecords.fetch({ key: "other" });
+            const result = await tryTransaction(() =>
+                useTransaction(async () => {
+                    await CachedRecords.updateOne({ key: "counter" }, { $set: { count: 2 } });
+                    expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: 2 });
+                    expect(await CachedRecords.fetch({ key: "counter" }, undefined, { session: null })).toMatchObject({
+                        count: 1
+                    });
+                    if (shouldAbort) abort("Roll back");
+                })
+            );
+            expect(result.success).toBe(!shouldAbort);
+            const read = vi.spyOn(CachedRecords.model, "findOne");
+            expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: shouldAbort ? 1 : 2 });
+            expect(await CachedRecords.fetch({ key: "other" })).toBe(other);
+            expect(read).toHaveBeenCalledOnce();
+        }
+    );
+
+    it("re-invalidates every key after a write not pinned to one key", async () => {
+        await CachedRecords.create({ key: "other", count: 1 });
+        await useTransaction(async () => {
+            await CachedRecords.updateAll({}, { $set: { count: 2 } });
+            for (const key of ["counter", "other"]) {
+                expect(await CachedRecords.fetch({ key }, undefined, { session: null })).toMatchObject({ count: 1 });
+            }
+        });
+        expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: 2 });
+        expect(await CachedRecords.fetch({ key: "other" })).toMatchObject({ count: 2 });
+    });
+
+    it("re-invalidates keys written by any driver attempt", async () => {
+        await CachedRecords.create({ key: "other", count: 1 });
+        let attempts = 0;
+        await useTransaction(async () => {
+            attempts++;
+            const key = attempts === 1 ? "counter" : "other";
+            await CachedRecords.updateOne({ key }, { $set: { count: 2 } });
+            expect(await CachedRecords.fetch({ key }, undefined, { session: null })).toMatchObject({ count: 1 });
+            if (attempts === 1) {
+                throw new mongoose.mongo.MongoServerError({
+                    message: "Retry this transaction",
+                    errorLabels: ["TransientTransactionError"]
                 });
-                if (shouldAbort) abort("Roll back");
-            })
-        );
-        expect(result.success).toBe(!shouldAbort);
-        const read = vi.spyOn(CachedRecords.model, "findOne");
-        expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: shouldAbort ? 1 : 2 });
-        expect(read).toHaveBeenCalledOnce();
+            }
+        });
+        expect(attempts).toBe(2);
+        expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: 1 });
+        expect(await CachedRecords.fetch({ key: "other" })).toMatchObject({ count: 2 });
     });
 
     it("invalidates both cached schemas written in one transaction", async () => {

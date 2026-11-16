@@ -1,4 +1,5 @@
 import type { ClientSession, mongo } from "mongoose";
+import type { TransactionContext } from "./sessionContext.js";
 
 import { Vimcord } from "vimcord";
 import { PLUGIN_NAME } from "./constants.js";
@@ -30,7 +31,7 @@ export function abort(message: string): never {
 }
 
 /**
- * Runs a transaction with an inherited builder session and invalidates written caches after commit or rollback.
+ * Runs a transaction with an inherited builder session, then invalidates the cache keys its builder writes touched after commit or rollback.
  * @param fn Callback receiving the transaction session; the driver may retry it
  * @param options MongoDB transaction options
  */
@@ -42,11 +43,15 @@ export async function useTransaction<T>(
     if (!client) throw new MongoosePluginError("Vimcord client does not exist");
     const plugin = client.plugins.get<MongoosePlugin>(PLUGIN_NAME, true);
     const session = await plugin.mongoose.startSession();
-    const context = { session, writtenCaches: new Set<() => void>() };
+    const context: TransactionContext = { session, writtenCaches: new Map() };
     try {
         return await session.withTransaction(() => sessionContext.run(context, () => fn(session)), options);
     } finally {
-        for (const invalidate of context.writtenCaches) invalidate();
+        // Outside reads may have cached pre-commit data for written keys while the transaction ran.
+        for (const [clear, cacheKeys] of context.writtenCaches) {
+            if (!cacheKeys) clear();
+            else for (const cacheKey of cacheKeys) clear(cacheKey);
+        }
         await session.endSession();
     }
 }

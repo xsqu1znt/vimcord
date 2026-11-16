@@ -105,7 +105,7 @@ Plain objects and arrays freeze once on insertion. Date, ObjectId, Decimal128, a
 
 Updates invalidate just the pinned key when a direct value or `$eq` identifies it, no collation applies, and the update preserves the key and its parent/child paths. Extra filter predicates are allowed. Key-changing updates, unpinned filters, collations, and unsupported pipeline stages clear the whole cache. `$set`, `$addFields`, and `$unset` pipelines can preserve unrelated keys. Creates, bulk operations, and broad deletes clear affected caches conservatively.
 
-Raw model writes and hydrated document save bypass builder invalidation. Use `transaction` (or `useTransaction`) with builder writes so caches clear again when commit or rollback finishes.
+Raw model writes and hydrated document save bypass builder invalidation. Use `transaction` (or `useTransaction`) with builder writes so the keys they touched clear again when commit or rollback finishes. Only the keys written during the transaction, across every driver retry, clear again; a write that would clear a builder's whole cache outside a transaction clears it whole again too.
 
 ## Transactions
 
@@ -126,7 +126,7 @@ else console.log(result.error);
 
 Use `transaction(callback)` by default. It returns `TransactionResult<T>`: `{ success: true, value }` on commit, or `{ success: false, error }` after `abort(message)` rolls the writes back. Unexpected errors still reject. It is exactly `tryTransaction(() => useTransaction(callback))`; reach for those two primitives when you need transaction options or a fallback message.
 
-`useTransaction(callback, transactionOptions?)` starts a session on the plugin's isolated connection, runs the driver's transaction wrapper, clears caches written by builders on commit or rollback, and ends the session. The callback receives the session, but builder calls inherit it automatically. Explicit `{ session: null }` opts one operation out. Await all callback work and run transaction operations sequentially. The driver may retry the callback, so perform external side effects after successful completion. MongoDB transactions require a replica set or sharded deployment.
+`useTransaction(callback, transactionOptions?)` starts a session on the plugin's isolated connection, runs the driver's transaction wrapper, clears the cache keys its builder writes touched once commit or rollback finishes, and ends the session. The callback receives the session, but builder calls inherit it automatically. Explicit `{ session: null }` opts one operation out. Await all callback work and run transaction operations sequentially. The driver may retry the callback, so perform external side effects after successful completion. MongoDB transactions require a replica set or sharded deployment.
 
 `abort(message)` throws `TransactionAbort`. Keep `tryTransaction` outside the entire useTransaction call so aborts escape and roll back. It returns `TransactionResult<T>`: `{ success: true, value }` or `{ success: false, error }`. Unexpected errors rethrow; an optional fallback string logs the original error and returns that message. Expected aborts are not logged. The helper itself starts no transaction or retries.
 
