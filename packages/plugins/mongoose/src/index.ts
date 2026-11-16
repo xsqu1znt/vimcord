@@ -9,6 +9,7 @@ import { MongoosePluginError } from "./MongoosePluginError.js";
 
 export * from "./MongoSchemaBuilder.js";
 export { isDuplicateKeyError } from "./isDuplicateKeyError.js";
+export { MongoosePluginError } from "./MongoosePluginError.js";
 export * from "./transaction.js";
 
 interface MigrationRecord {

@@ -637,7 +637,7 @@ export class MongoSchemaBuilder<
                 : await this.readCached(cacheKey, cache.ttl, () =>
                       model.findOne(filter, null, { ...resolvedOptions, lean }).exec()
                   );
-        if (required && !result) throw new MongoosePluginError(`Document not found`);
+        if (required && !result) throw new MongoosePluginError(`No document in ${this.collection} matches the filter`);
 
         return result as ResolvedDoc<Def, Opts, Options> | null;
     }

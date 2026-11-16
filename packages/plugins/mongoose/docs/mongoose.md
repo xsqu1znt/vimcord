@@ -48,7 +48,7 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 
 | Method | Result or behavior |
 | --- | --- |
-| `fetch(filter?, projection?, options?)` | First match or null; required true throws instead of null |
+| `fetch(filter?, projection?, options?)` | First match or null; `required: true` throws `MongoosePluginError` naming the collection instead |
 | `fetchAll(filter?, projection?, options?)` | All matches |
 | `count(filter?, options?)` | Matching document count |
 | `exists(filter, options?)` | Boolean |
