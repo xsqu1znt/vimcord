@@ -788,6 +788,41 @@ describe("update cache invalidation", () => {
     });
 });
 
+describe("insert and delete cache invalidation", () => {
+    it.each(["create", "insertMany"] as const)("%s clears only the inserted keys", async write => {
+        await CachedCooldowns.insertMany([{ key: "a" }, { key: "b" }]);
+        const a = await CachedCooldowns.fetch({ key: "a" });
+        const b = await CachedCooldowns.fetch({ key: "b" });
+        const docs = [{ key: "b", hits: 5 }, { key: "c" }];
+        if (write === "create") await CachedCooldowns.create(docs);
+        else await CachedCooldowns.insertMany(docs);
+
+        expect(await CachedCooldowns.fetch({ key: "a" })).toBe(a);
+        expect(await CachedCooldowns.fetch({ key: "b" })).not.toBe(b);
+        expect(await CachedCooldowns.fetch({ key: "c" })).toMatchObject({ key: "c" });
+    });
+
+    it("reads a dotted cache key from inserted documents and clears everything when one lacks it", async () => {
+        const builder = attach(
+            createMongoSchema(
+                "insertedNestedKeys",
+                { agency: { id: String }, hits: Number },
+                { cache: { key: "agency.id", ttl: 60_000 } }
+            )
+        );
+        await builder.insertMany([{ agency: { id: "a" } }, { agency: { id: "b" } }]);
+        const a = await builder.fetch({ "agency.id": "a" });
+        const b = await builder.fetch({ "agency.id": "b" });
+
+        await builder.create({ agency: { id: "b" }, hits: 1 });
+        expect(await builder.fetch({ "agency.id": "a" })).toBe(a);
+        expect(await builder.fetch({ "agency.id": "b" })).not.toBe(b);
+
+        await builder.create({ hits: 2 });
+        expect(await builder.fetch({ "agency.id": "a" })).not.toBe(a);
+    });
+});
+
 describe("bounded read cache", () => {
     it("does not refreeze cache hits or share populated/projection/option reads", async () => {
         await CachedCooldowns.create({ key: "a", hits: 1 });

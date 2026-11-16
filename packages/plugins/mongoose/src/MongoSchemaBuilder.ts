@@ -309,6 +309,20 @@ export class MongoSchemaBuilder<
         for (const cacheKey of cacheKeys) this.clearCache(cacheKey);
     }
 
+    // Misses are never cached, so an insert can only change its own keys; unknown keys clear everything.
+    private insertedCacheKeys(docs: readonly unknown[]): string[] | undefined {
+        const key = this.options.cache?.key;
+        if (!key) return undefined;
+
+        const cacheKeys: string[] = [];
+        for (const doc of docs) {
+            const value = key.split(".").reduce<unknown>((v, part) => (isPlainObject(v) ? v[part] : undefined), doc);
+            if (!isCacheKeyValue(value)) return undefined;
+            cacheKeys.push(String(value));
+        }
+        return cacheKeys;
+    }
+
     private invalidateUpdateCache(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: unknown,
@@ -427,7 +441,7 @@ export class MongoSchemaBuilder<
         try {
             created = await model.create(docs, createOptions);
         } finally {
-            this.invalidateCache();
+            this.invalidateCache(this.insertedCacheKeys(docs));
         }
 
         return isDocumentArray(docOrDocs) ? created : created[0]!;
@@ -445,7 +459,7 @@ export class MongoSchemaBuilder<
         try {
             return (await this.model.insertMany(docs, this.resolveOptions(options))) as unknown as HydDoc<Def, Opts>[];
         } finally {
-            this.invalidateCache();
+            this.invalidateCache(this.insertedCacheKeys(docs));
         }
     }
 
