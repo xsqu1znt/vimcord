@@ -55,7 +55,7 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 | `distinct(path, filter?, options?)` | Inferred distinct values, including dotted paths and array elements |
 | `create(docOrDocs, options?)` | Hydrated document or array; save validation and middleware |
 | `insertMany(docs, { ordered?, session?, limit? })` | Hydrated array; validation and insertMany middleware, no save middleware |
-| `createUnique(path, doc, generate, maxRetries = 10)` | Generates and creates, retrying collisions on that single-field index |
+| `createUnique(path, doc, generate, maxRetries = 10)` | Generates `path` and creates, retrying collisions on that single-field index; `doc` omits `path` |
 | `update(filter, update, options?)` | Updated document or null; findOneAndUpdate middleware |
 | `upsert(filter, update, options?)` | Updated or inserted document |
 | `updateOne(filter, update, options?)` | MongoDB write counts; updateOne middleware |

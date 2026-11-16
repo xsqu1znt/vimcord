@@ -430,10 +430,17 @@ export class MongoSchemaBuilder<
     /**
      * Generates and creates a document, retrying collisions on a single-field unique index at `path`. Uses create(), preserving validation and save middleware. Other duplicate indexes and errors propagate.
      * @param path Indexed schema path
-     * @param doc Document to create
+     * @param doc Document to create, without `path`; each attempt sets it from `fn`
      * @param fn Candidate generator
      * @param maxRetries Collision retries after the initial attempt. Defaults to `10`.
      */
+    async createUnique<Path extends keyof LeanDoc<Def, Opts> & string>(
+        path: Path,
+        doc: Omit<CreateDocInput<Def, Opts>, Path>,
+        fn: () => LeanDoc<Def, Opts>[Path] | Promise<LeanDoc<Def, Opts>[Path]>,
+        maxRetries?: number
+    ): Promise<HydDoc<Def, Opts>>;
+    // TypeScript cannot prove a generic `Omit` plus `path` is the create input, so only callers see the omission.
     async createUnique<Path extends keyof LeanDoc<Def, Opts> & string>(
         path: Path,
         doc: CreateDocInput<Def, Opts>,
