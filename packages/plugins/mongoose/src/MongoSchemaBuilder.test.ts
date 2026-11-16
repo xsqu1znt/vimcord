@@ -802,6 +802,24 @@ describe("insert and delete cache invalidation", () => {
         expect(await CachedCooldowns.fetch({ key: "c" })).toMatchObject({ key: "c" });
     });
 
+    it.each(["delete", "deleteAll"] as const)("%s clears only the key its filter pins", async write => {
+        await CachedCooldowns.insertMany([
+            { key: "a", hits: 1 },
+            { key: "b", hits: 1 },
+            { key: "c", hits: 1 }
+        ]);
+        await CachedCooldowns.fetch({ key: "a" });
+        const b = await CachedCooldowns.fetch({ key: "b" });
+        await CachedCooldowns[write]({ key: { $eq: "a" }, hits: 1 });
+        expect(await CachedCooldowns.fetch({ key: "a" })).toBeNull();
+        expect(await CachedCooldowns.fetch({ key: "b" })).toBe(b);
+
+        await CachedCooldowns.fetch({ key: "c" });
+        await CachedCooldowns[write]({ key: "C" }, { collation: { locale: "en", strength: 2 } });
+        expect(await CachedCooldowns.fetch({ key: "c" })).toBeNull();
+        expect(await CachedCooldowns.fetch({ key: "b" })).not.toBe(b);
+    });
+
     it("reads a dotted cache key from inserted documents and clears everything when one lacks it", async () => {
         const builder = attach(
             createMongoSchema(

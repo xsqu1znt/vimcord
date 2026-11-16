@@ -323,21 +323,25 @@ export class MongoSchemaBuilder<
         return cacheKeys;
     }
 
+    // A direct value or `$eq` pins the filter to one cache key; extra predicates only narrow it, but a collation can match other spellings.
+    private pinnedCacheKeys(filter: QueryFilter<LeanDoc<Def, Opts>>, collation: unknown): string[] | undefined {
+        const key = this.options.cache?.key;
+        if (!key || !isPlainObject(filter) || collation || this.options.collation) return undefined;
+
+        const condition = filter[key];
+        const value = isPlainObject(condition) ? condition.$eq : condition;
+        return isCacheKeyValue(value) ? [String(value)] : undefined;
+    }
+
     private invalidateUpdateCache(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: unknown,
         options?: { collation?: unknown }
     ): void {
         const key = this.options.cache?.key;
-        const condition = key && isPlainObject(filter) ? filter[key] : undefined;
-        const value = isPlainObject(condition) ? condition.$eq : condition;
-        const targeted =
-            key &&
-            isCacheKeyValue(value) &&
-            !options?.collation &&
-            !this.options.collation &&
-            preservesCacheKey(update, key);
-        this.invalidateCache(targeted ? [String(value)] : undefined);
+        this.invalidateCache(
+            key && preservesCacheKey(update, key) ? this.pinnedCacheKeys(filter, options?.collation) : undefined
+        );
     }
 
     // One unreferenced timer per builder removes expired one-time keys even when reads stop.
@@ -566,8 +570,7 @@ export class MongoSchemaBuilder<
             const result = await model.deleteOne(filter).setOptions(this.resolveOptions(options));
             return result;
         } finally {
-            const cacheKey = this.getCacheKey(filter);
-            this.invalidateCache(cacheKey === undefined ? undefined : [cacheKey]);
+            this.invalidateCache(this.pinnedCacheKeys(filter, options?.collation));
         }
     }
 
@@ -585,7 +588,7 @@ export class MongoSchemaBuilder<
             const result = await model.deleteMany(filter).setOptions(this.resolveOptions(options));
             return result;
         } finally {
-            this.invalidateCache();
+            this.invalidateCache(this.pinnedCacheKeys(filter, options?.collation));
         }
     }
 
