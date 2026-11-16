@@ -553,8 +553,8 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Gets the unique values for a schema path across matching documents.
-     * @param path The schema path to read distinct values from, including dotted paths
+     * Gets the unique values of a top-level schema path across matching documents, flattening array elements.
+     * @param path The top-level schema path to read distinct values from
      * @param filter The filter used to limit documents
      * @param options The query options to pass to Mongoose
      */
@@ -563,7 +563,12 @@ export class MongoSchemaBuilder<
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: QueryOptions<LeanDoc<Def, Opts>>
     ): Promise<DistinctValue<LeanDoc<Def, Opts>[Path]>[]>;
-    /** Reads distinct values from a schema path across matching documents. */
+    /**
+     * Gets the unique values of a dotted schema path across matching documents, through nested objects and arrays.
+     * @param path The dotted schema path to read distinct values from, such as `profile.imageUrl`
+     * @param filter The filter used to limit documents
+     * @param options The query options to pass to Mongoose
+     */
     async distinct<Path extends string>(
         path: Path & DistinctPath<LeanDoc<Def, Opts>, Path>,
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
@@ -582,7 +587,7 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Fetches the first document that matches a filter.
+     * Fetches the first document that matches a filter, or null when none exists. Lean unless `options.lean` is false.
      * @param filter The filter used to match the document
      * @param projection The fields to include or exclude; `options.projection` works too and wins when both are set
      * @param options The query options to pass to Mongoose
@@ -591,25 +596,29 @@ export class MongoSchemaBuilder<
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Throws when no matching document exists. @default false */
+            /** Set true to throw `MongoosePluginError` instead of returning null. @default false */
             required?: false;
         }
     ): Promise<ResolvedDoc<Def, Opts, Options> | null>;
-    /** Fetches one matching lean document, or null when none exists. */
+    /**
+     * Fetches the first document that matches a filter, throwing `MongoosePluginError` when none exists. Lean unless `options.lean` is false.
+     * @param filter The filter used to match the document
+     * @param projection The fields to include or exclude; `options.projection` works too and wins when both are set
+     * @param options The query options to pass to Mongoose
+     */
     async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Throws when no matching document exists. @default false */
+            /** Throws `MongoosePluginError` when no matching document exists, so the result is never null. */
             required: true;
         }
     ): Promise<ResolvedDoc<Def, Opts, Options>>;
-    /** Fetches one matching lean document, or null when none exists. */
+    /** Fetches the first matching document; `required` decides between null and a thrown `MongoosePluginError`. */
     async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Throws when no document is found and removes `null` from the return type @default false */
             required?: boolean;
         }
     ): Promise<ResolvedDoc<Def, Opts, Options> | null> {
