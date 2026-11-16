@@ -50,7 +50,7 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 | --- | --- |
 | `fetch(filter?, projection?, options?)` | First match or null; `required: true` throws `MongoosePluginError` naming the collection instead |
 | `fetchAll(filter?, projection?, options?)` | All matches |
-| `count(filter?, options?)` | Matching document count |
+| `count(filter?, options?)` | Matching document count; unfiltered and session-less, a metadata estimate |
 | `exists(filter, options?)` | Boolean |
 | `distinct(path, filter?, options?)` | Inferred distinct values, including dotted paths and array elements |
 | `create(docOrDocs, options?)` | Hydrated document or array; save validation and middleware |
@@ -72,7 +72,7 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 
 `fetch` and `fetchAll` take the projection positionally or as `options.projection`, which is Mongoose's own query option; when both are set, `options.projection` wins. Either way the read skips the cache and the inferred type stays the full document.
 
-For bounded query results use `fetchAll` options such as `{ sort: { _id: 1 }, skip: 20, limit: 20 }`, and call `count` separately when a total is needed. Use the raw model for cursor queries. `insertMany.limit` bounds validation concurrency, not MongoDB batch size.
+For bounded query results use `fetchAll` options such as `{ sort: { _id: 1 }, skip: 20, limit: 20 }`, and call `count` separately when a total is needed. `count()` with no filter (or `{}`), no session, and no options besides `maxTimeMS` and `comment` uses `estimatedDocumentCount()`: a collection-metadata estimate that skips `countDocuments` middleware and can drift after an unclean shutdown or on sharded clusters with orphaned documents. Pass a filter such as `{ _id: { $exists: true } }` for an exact count. Use the raw model for cursor queries. `insertMany.limit` bounds validation concurrency, not MongoDB batch size.
 
 ## Duplicate keys
 

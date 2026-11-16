@@ -398,7 +398,7 @@ export class MongoSchemaBuilder<
 
     // --- CRUD Methods ---
     /**
-     * Counts the number of documents that match a filter.
+     * Counts the documents that match a filter. Without a filter, session, or options other than `maxTimeMS` and `comment`, it returns `estimatedDocumentCount()`, a collection-metadata estimate that skips `countDocuments` middleware.
      * @param filter The filter used to match documents
      * @param options The options to pass to MongoDB and Mongoose
      */
@@ -407,7 +407,15 @@ export class MongoSchemaBuilder<
         options?: WithSession<mongo.CountOptions & MongooseBaseQueryOptions<LeanDoc<Def, Opts>> & mongo.Abortable>
     ): Promise<number> {
         const model = this.model;
-        return await model.countDocuments(filter).setOptions(this.resolveOptions(options));
+        const queryOptions = this.resolveOptions(options);
+        const unfiltered = filter === undefined || (isPlainObject(filter) && !Reflect.ownKeys(filter).length);
+        const estimable = Object.entries(queryOptions).every(
+            ([key, value]) =>
+                value === undefined || (key === "session" && value === null) || key === "maxTimeMS" || key === "comment"
+        );
+        if (unfiltered && estimable) return await model.estimatedDocumentCount().setOptions(queryOptions);
+
+        return await model.countDocuments(filter).setOptions(queryOptions);
     }
 
     /**
