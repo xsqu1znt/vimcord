@@ -7,6 +7,7 @@ import { createMongoSchema, MongoosePlugin } from "./index.js";
 let firstPlugin: MongoosePlugin;
 let secondPlugin: MongoosePlugin;
 const LOG_ERROR = vi.fn();
+const LOG = vi.fn();
 let server: MongoMemoryServer;
 
 function records() {
@@ -22,10 +23,11 @@ beforeEach(async () => {
     secondPlugin = new MongoosePlugin();
     await firstPlugin.mongoose.connect(server.getUri(), { dbName: "migrations" });
     await secondPlugin.mongoose.connect(server.getUri(), { dbName: "migrations" });
-    Object.assign(firstPlugin, { client: { logger: { plugin: { error: LOG_ERROR } } } as unknown as Vimcord });
+    Object.assign(firstPlugin, { client: { logger: { plugin: { error: LOG_ERROR, log: LOG } } } as unknown as Vimcord });
     Object.assign(secondPlugin, { client: firstPlugin.client });
     await records().deleteMany({});
     LOG_ERROR.mockClear();
+    LOG.mockClear();
 });
 
 afterEach(async () => {
@@ -61,7 +63,7 @@ describe("run-once migrations", () => {
         expect(await records().findOne({ _id: "second" })).toMatchObject({ ranAt: expect.any(Date) });
     });
 
-    it("claims atomically across connections and stops before later migrations when a claim is active", async () => {
+    it("waits on another runner's active claim, then skips it once that runner completes", async () => {
         let started!: () => void;
         let finish!: () => void;
         const entered = new Promise<void>(r => {
@@ -81,8 +83,12 @@ describe("run-once migrations", () => {
         secondPlugin.defineMigration("later", later);
         const owner = firstPlugin.onPluginsInstalled();
         await entered;
+        let waiter: Promise<void> | undefined;
         try {
-            await expect(secondPlugin.onPluginsInstalled()).rejects.toThrow(/contended.*already running/);
+            waiter = secondPlugin.onPluginsInstalled();
+            await vi.waitFor(() =>
+                expect(LOG).toHaveBeenCalledWith("mongoose", "Waiting for another runner to finish migration 'contended'")
+            );
             expect(second).not.toHaveBeenCalled();
             expect(later).not.toHaveBeenCalled();
             expect(await records().findOne({ _id: "contended" })).toEqual({ _id: "contended" });
@@ -90,10 +96,27 @@ describe("run-once migrations", () => {
             finish();
             await owner;
         }
-        await secondPlugin.onPluginsInstalled();
+        await waiter;
         expect(first).toHaveBeenCalledOnce();
         expect(second).not.toHaveBeenCalled();
         expect(later).toHaveBeenCalledOnce();
+    });
+
+    it("times out on a claim that never completes and names the manual cleanup", async () => {
+        await records().insertOne({ _id: "stuck" });
+        const run = vi.fn(async () => {});
+        secondPlugin.defineMigration("stuck", run);
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            // The wait deadline is fixed when the claim starts, so jumping the clock expires it on the first poll.
+            const waiting = secondPlugin.onPluginsInstalled();
+            vi.setSystemTime(Date.now() + 5 * 60_000);
+            await expect(waiting).rejects.toThrow(/'stuck' is already running.*_migrations collection by hand/);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(run).not.toHaveBeenCalled();
+        expect(await records().findOne({ _id: "stuck" })).toEqual({ _id: "stuck" });
     });
 
     it("releases a failed claim, logs and rejects, and retries without running later work early", async () => {

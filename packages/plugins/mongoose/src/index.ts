@@ -1,6 +1,7 @@
 import type { ConnectOptions } from "mongoose";
 import type { HealthProbeResult, VimcordPluginContext } from "vimcord";
 
+import { setTimeout as sleep } from "node:timers/promises";
 import mongoose from "mongoose";
 import { getPackageVersion, Vimcord, VimcordPlugin } from "vimcord";
 import { PLUGIN_NAME } from "./constants.js";
@@ -27,6 +28,8 @@ export interface MongooseOptions {
 
 const PLUGIN_DESCRIPTION = "Provides an opinionated wrapper over Mongoose for interacting with MongoDB.";
 const PLUGIN_VERSION = getPackageVersion("@vimcord/plugin-mongoose", "packages/plugins/mongoose") ?? "unknown";
+// How a runner waits on a migration claim another runner holds, such as shards booting together.
+const MIGRATION_WAIT_OPTIONS = { pollInterval: 1_000, timeout: 5 * 60_000 } as const;
 
 /** Retries `fn` with exponential backoff and jitter until `attempts` retries are exhausted. */
 async function retryWithBackoff<T>(fn: () => Promise<T>, attempts: number): Promise<T> {
@@ -161,20 +164,28 @@ export class MongoosePlugin extends VimcordPlugin {
         this.migrations.set(id, run);
     }
 
-    /** A duplicate _id is either completed work or an active claim; never advance past active work. */
+    /** Claims `id`, or waits for the runner holding it: false once it completes, a new claim attempt if it releases a failed claim. */
     private async claimMigration(records: mongoose.mongo.Collection<MigrationRecord>, id: string): Promise<boolean> {
+        const deadline = Date.now() + MIGRATION_WAIT_OPTIONS.timeout;
         for (;;) {
             try {
                 await records.insertOne({ _id: id });
                 return true;
             } catch (error) {
                 if (!isDuplicateKeyError(error)) throw error;
+            }
+
+            this.client?.logger.plugin.log(this.name, `Waiting for another runner to finish migration '${id}'`);
+            for (;;) {
                 const record = await records.findOne({ _id: id });
-                if (!record) continue; // The owning runner released a failed claim before this read.
+                if (!record) break; // The owning runner released a failed claim; try to claim it.
                 if (record.ranAt) return false;
-                throw new MongoosePluginError(
-                    `Migration '${id}' is already running; retry after the owning runner completes`
-                );
+                if (Date.now() >= deadline) {
+                    throw new MongoosePluginError(
+                        `Migration '${id}' is already running in another runner that did not finish within ${MIGRATION_WAIT_OPTIONS.timeout / 60_000} minutes; a claim left by a killed process must be removed from the _migrations collection by hand`
+                    );
+                }
+                await sleep(MIGRATION_WAIT_OPTIONS.pollInterval);
             }
         }
     }
