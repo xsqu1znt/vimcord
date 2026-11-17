@@ -38,18 +38,19 @@ type UserRecord = InferDoc<typeof Users>;
 
 ```ts
 const user = await Users.fetch({ userId: USER_ID });
-const requiredUser = await Users.fetch({ userId: USER_ID }, undefined, { required: true });
-const document = await Users.fetch({ userId: USER_ID }, undefined, { lean: false });
-const points = await Users.fetch({ userId: USER_ID }, { points: 1 });
-const samePoints = await Users.fetch({ userId: USER_ID }, undefined, { projection: { points: 1 } });
+const requiredUser = await Users.fetch({ userId: USER_ID }, { required: true });
+const document = await Users.fetch({ userId: USER_ID }, { lean: false });
+const points = await Users.fetch({ userId: USER_ID }, { projection: { points: 1 } });
+const page = await Users.fetchAll({}, { sort: { _id: 1 }, skip: 20, limit: 20 });
 const images = await Users.distinct("profile.imageUrl");
 await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidators: true });
 ```
 
 | Method | Result or behavior |
 | --- | --- |
-| `fetch(filter?, projection?, options?)` | First match or null; `required: true` throws `MongoosePluginError` naming the collection instead |
-| `fetchAll(filter?, projection?, options?)` | All matches |
+| `fetch(filter?, options?)` | First match or null; `required: true` throws `MongoosePluginError` naming the collection instead |
+| `fetchAll(filter?, options?)` | All matches |
+| `fetchLatest(filter, options?)` | First match by `options.sort`, else newest by `createdAt`, or null |
 | `count(filter?, options?)` | Matching document count; unfiltered and session-less, a metadata estimate |
 | `exists(filter, options?)` | Boolean |
 | `distinct(path, filter?, options?)` | Inferred distinct values, including dotted paths and array elements |
@@ -66,11 +67,11 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 | `bulkWrite(operations, options?)` | MongoDB bulk-write result |
 | `bulkSave(documents, options?)` | Bulk result for hydrated documents |
 
-`fetch`, `fetchAll`, `update`, and `upsert` return lean objects unless options specify `lean: false`. Lean reads skip virtuals, getters, defaults on reading, and toJSON/toObject transforms. `create` and `insertMany` always return hydrated documents. With a session, including the one a transaction supplies, `create` saves several documents in series (`ordered: true`) unless options set `ordered` themselves.
+`fetch`, `fetchAll`, `fetchLatest`, `update`, and `upsert` return lean objects unless options specify `lean: false`. Lean reads skip virtuals, getters, defaults on reading, and toJSON/toObject transforms. `create` and `insertMany` always return hydrated documents. With a session, including the one a transaction supplies, `create` saves several documents in series (`ordered: true`) unless options set `ordered` themselves.
 
 `update` returns the after document by default; use `returnDocument: "before"` when needed. It may take an aggregation update pipeline, as may updateOne and updateAll. Pipeline stages are not cast to the schema. Updates require opt-in `runValidators` where supported. `upsert` forces upsert true and returnDocument after. Literal object projections with `_id: 0` or false remove `_id` from inferred write results; inference does not precisely model every other projection.
 
-`fetch` and `fetchAll` take the projection positionally or as `options.projection`, which is Mongoose's own query option; when both are set, `options.projection` wins. Either way the read skips the cache and the inferred type stays the full document.
+`fetch`, `fetchAll`, and `fetchLatest` take a projection as `options.projection`, Mongoose's own query option. A projected read skips the cache, and the inferred type stays the full document.
 
 For bounded query results use `fetchAll` options such as `{ sort: { _id: 1 }, skip: 20, limit: 20 }`, and call `count` separately when a total is needed. `count()` with no filter (or `{}`), no session, and no options besides `maxTimeMS` and `comment` uses `estimatedDocumentCount()`: a collection-metadata estimate that skips `countDocuments` middleware and can drift after an unclean shutdown or on sharded clusters with orphaned documents. Pass a filter such as `{ _id: { $exists: true } }` for an exact count. Use the raw model for cursor queries. `insertMany.limit` bounds validation concurrency, not MongoDB batch size.
 
@@ -113,7 +114,7 @@ Raw model writes and hydrated document save bypass builder invalidation. Use `tr
 import { abort, transaction } from "@vimcord/plugin-mongoose";
 
 const result = await transaction(async () => {
-    const source = await Users.fetch({ userId: SOURCE_ID }, undefined, { required: true });
+    const source = await Users.fetch({ userId: SOURCE_ID }, { required: true });
     if (source.points < 1) abort("Not enough points.");
     await Users.updateOne({ userId: SOURCE_ID }, { $inc: { points: -1 } });
     const destination = await Users.updateOne({ userId: DESTINATION_ID }, { $inc: { points: 1 } });

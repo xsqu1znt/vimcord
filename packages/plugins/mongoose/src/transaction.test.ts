@@ -285,7 +285,7 @@ describe("transaction cache invalidation", () => {
                 useTransaction(async () => {
                     await CachedRecords.updateOne({ key: "counter" }, { $set: { count: 2 } });
                     expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: 2 });
-                    expect(await CachedRecords.fetch({ key: "counter" }, undefined, { session: null })).toMatchObject({
+                    expect(await CachedRecords.fetch({ key: "counter" }, { session: null })).toMatchObject({
                         count: 1
                     });
                     if (shouldAbort) abort("Roll back");
@@ -304,7 +304,7 @@ describe("transaction cache invalidation", () => {
         await useTransaction(async () => {
             await CachedRecords.updateAll({}, { $set: { count: 2 } });
             for (const key of ["counter", "other"]) {
-                expect(await CachedRecords.fetch({ key }, undefined, { session: null })).toMatchObject({ count: 1 });
+                expect(await CachedRecords.fetch({ key }, { session: null })).toMatchObject({ count: 1 });
             }
         });
         expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: 2 });
@@ -318,7 +318,7 @@ describe("transaction cache invalidation", () => {
             attempts++;
             const key = attempts === 1 ? "counter" : "other";
             await CachedRecords.updateOne({ key }, { $set: { count: 2 } });
-            expect(await CachedRecords.fetch({ key }, undefined, { session: null })).toMatchObject({ count: 1 });
+            expect(await CachedRecords.fetch({ key }, { session: null })).toMatchObject({ count: 1 });
             if (attempts === 1) {
                 throw new mongoose.mongo.MongoServerError({
                     message: "Retry this transaction",
@@ -335,7 +335,7 @@ describe("transaction cache invalidation", () => {
         await useTransaction(async () => {
             for (const builder of [CachedRecords, OtherCachedRecords]) {
                 await builder.updateOne({ key: "counter" }, { $set: { count: 2 } });
-                expect(await builder.fetch({ key: "counter" }, undefined, { session: null })).toMatchObject({ count: 1 });
+                expect(await builder.fetch({ key: "counter" }, { session: null })).toMatchObject({ count: 1 });
             }
         });
         expect(await CachedRecords.fetch({ key: "counter" })).toMatchObject({ count: 2 });
@@ -368,7 +368,7 @@ describe("transaction cache invalidation", () => {
         try {
             await useTransaction(async () => {
                 await CachedRecords.updateOne({ key: "counter" }, { $set: { count: 2 } });
-                pending = CachedRecords.fetch({ key: "counter" }, undefined, { session: null, required: true });
+                pending = CachedRecords.fetch({ key: "counter" }, { session: null, required: true });
                 await ready;
             });
             release();

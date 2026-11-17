@@ -101,7 +101,7 @@ describe("hydrated timestamp inference", () => {
         const [created] = await builder.create([{ releaseId: 2, status: "draft" }]);
         expectTypeOf(created!.toObject()).toExtend<InferDoc<typeof builder>>();
         expect(created!.createdAt).toBeInstanceOf(Date);
-        const fetched = await builder.fetch({ releaseId: 1 }, undefined, { lean: false, required: true });
+        const fetched = await builder.fetch({ releaseId: 1 }, { lean: false, required: true });
         expectTypeOf(fetched).toEqualTypeOf<typeof doc>();
         expectTypeOf(fetched.toObject()).toExtend<InferDoc<typeof builder>>();
         expect(fetched.toObject().createdAt).toEqual(plain.createdAt);
@@ -473,7 +473,7 @@ describe("updateAll()", () => {
 
         expectTypeOf(result).toEqualTypeOf<mongo.UpdateResult>();
         expect(result).toMatchObject({ acknowledged: true, matchedCount: 3, modifiedCount: 2 });
-        const docs = await albums.fetchAll({}, undefined, { sort: { key: 1 } });
+        const docs = await albums.fetchAll({}, { sort: { key: 1 } });
         expect(docs.map(d => d.invIds)).toEqual([["new", "keep", "new"], ["other", "new"], ["keep"], ["outside"]]);
     });
 
@@ -488,7 +488,7 @@ describe("updateAll()", () => {
 
         expectTypeOf(result).toEqualTypeOf<mongo.UpdateResult>();
         expect(result).toMatchObject({ acknowledged: true, matchedCount: 2, modifiedCount: 2 });
-        const docs = await Cooldowns.fetchAll({}, undefined, { sort: { key: 1 } });
+        const docs = await Cooldowns.fetchAll({}, { sort: { key: 1 } });
         expect(docs.map(d => d.hits)).toEqual([2, 5, 9]);
     });
 });
@@ -879,25 +879,20 @@ describe("bounded read cache", () => {
         freeze.mockRestore();
         await CachedCooldowns.model.updateOne({ key: "a" }, { hits: 2 });
         for (const opts of [{ populate: "key" }, { collation: { locale: "en" } }, { lean: {} }]) {
-            expect(await CachedCooldowns.fetch({ key: "a" }, undefined, opts as QueryOptions)).toMatchObject({ hits: 2 });
+            expect(await CachedCooldowns.fetch({ key: "a" }, opts as QueryOptions)).toMatchObject({ hits: 2 });
         }
-        expect(await CachedCooldowns.fetch({ key: "a" }, { hits: 1 })).toMatchObject({ hits: 2 });
+        expect(await CachedCooldowns.fetch({ key: "a" }, { projection: { hits: 1 } })).toMatchObject({ hits: 2 });
     });
 
-    it("takes a projection in options as well as positionally, bypassing the cache either way", async () => {
+    it("takes a projection in options, bypassing the cache", async () => {
         await CachedCooldowns.create({ key: "p", hits: 3 });
         const cached = await CachedCooldowns.fetch({ key: "p" });
         await CachedCooldowns.model.updateOne({ key: "p" }, { hits: 4 });
 
-        const projected = await CachedCooldowns.fetch({ key: "p" }, undefined, { projection: { hits: 1, _id: 0 } });
+        const projected = await CachedCooldowns.fetch({ key: "p" }, { projection: { hits: 1, _id: 0 } });
         expect(projected).toEqual({ hits: 4 });
         expectTypeOf(projected).toEqualTypeOf<InferDoc<typeof CachedCooldowns> | null>();
-        expect(await CachedCooldowns.fetch({ key: "p" }, { key: 1 }, { projection: { hits: 1, _id: 0 } })).toEqual({
-            hits: 4
-        });
-        expect(await CachedCooldowns.fetchAll({ key: "p" }, undefined, { projection: { key: 1, _id: 0 } })).toEqual([
-            { key: "p" }
-        ]);
+        expect(await CachedCooldowns.fetchAll({ key: "p" }, { projection: { key: 1, _id: 0 } })).toEqual([{ key: "p" }]);
         expect(await CachedCooldowns.fetch({ key: "p" })).toBe(cached);
     });
 
@@ -948,7 +943,7 @@ describe("bounded read cache", () => {
         if (write === "bulkWrite")
             await CachedCooldowns.bulkWrite([{ updateOne: { filter: { key: "a" }, update: { hits: 2 } } }]);
         else if (write === "bulkSave") {
-            const doc = await CachedCooldowns.fetch({ key: "a" }, undefined, { lean: false, required: true });
+            const doc = await CachedCooldowns.fetch({ key: "a" }, { lean: false, required: true });
             doc.hits = 2;
             await CachedCooldowns.bulkSave([doc]);
         } else if (write === "insertMany") await CachedCooldowns.insertMany([{ key: "b" }]);

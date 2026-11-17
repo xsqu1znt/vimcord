@@ -14,7 +14,6 @@ import type {
     MongooseUpdateQueryOptions,
     ObtainDocumentType,
     PipelineStage,
-    ProjectionType,
     QueryFilter,
     QueryOptions,
     SchemaDefinition,
@@ -650,12 +649,10 @@ export class MongoSchemaBuilder<
     /**
      * Fetches the first document that matches a filter, or null when none exists. Lean unless `options.lean` is false.
      * @param filter The filter used to match the document
-     * @param projection The fields to include or exclude; `options.projection` works too and wins when both are set
-     * @param options The query options to pass to Mongoose
+     * @param options The query options to pass to Mongoose, including `projection`
      */
     async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options & {
             /** Set true to throw `MongoosePluginError` instead of returning null. @default false */
             required?: false;
@@ -664,12 +661,10 @@ export class MongoSchemaBuilder<
     /**
      * Fetches the first document that matches a filter, throwing `MongoosePluginError` when none exists. Lean unless `options.lean` is false.
      * @param filter The filter used to match the document
-     * @param projection The fields to include or exclude; `options.projection` works too and wins when both are set
-     * @param options The query options to pass to Mongoose
+     * @param options The query options to pass to Mongoose, including `projection`
      */
     async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options & {
             /** Throws `MongoosePluginError` when no matching document exists, so the result is never null. */
             required: true;
@@ -678,7 +673,6 @@ export class MongoSchemaBuilder<
     /** Fetches the first matching document; `required` decides between null and a thrown `MongoosePluginError`. */
     async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options & {
             required?: boolean;
         }
@@ -692,7 +686,6 @@ export class MongoSchemaBuilder<
         const cache = this.options.cache;
         const cacheKey =
             cache &&
-            projection === undefined &&
             lean === true &&
             Object.entries(resolvedOptions).every(
                 ([key, value]) =>
@@ -703,7 +696,7 @@ export class MongoSchemaBuilder<
 
         const result =
             cacheKey === undefined || !cache
-                ? await model.findOne(filter, projection, { ...resolvedOptions, lean })
+                ? await model.findOne(filter, null, { ...resolvedOptions, lean })
                 : await this.readCached(cacheKey, cache.ttl, () =>
                       model.findOne(filter, null, { ...resolvedOptions, lean }).exec()
                   );
@@ -715,17 +708,15 @@ export class MongoSchemaBuilder<
     /**
      * Fetches every document that matches a filter.
      * @param filter The filter used to match documents
-     * @param projection The fields to include or exclude; `options.projection` works too and wins when both are set
-     * @param options The query options to pass to Mongoose
+     * @param options The query options to pass to Mongoose, including `projection`
      */
     async fetchAll<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options
     ): Promise<ResolvedDoc<Def, Opts, Options>[]> {
         const model = this.model;
         const queryOptions = this.resolveOptions(options);
-        const results = await model.find(filter, projection, {
+        const results = await model.find(filter, null, {
             ...queryOptions,
             lean: queryOptions.lean ?? true
         });
@@ -736,12 +727,10 @@ export class MongoSchemaBuilder<
     /**
      * Fetches the latest document that matches a filter.
      * @param filter The filter used to match the document
-     * @param projection The fields to include or exclude
-     * @param options The query options to pass to Mongoose
+     * @param options The query options to pass to Mongoose, including `projection`
      */
     async fetchLatest<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options
     ): Promise<ResolvedDoc<Def, Opts, Options> | null> {
         if (!options?.sort && !this.schema.path("createdAt")) {
@@ -752,7 +741,7 @@ export class MongoSchemaBuilder<
 
         const model = this.model;
         const queryOptions = this.resolveOptions(options);
-        const result = await model.findOne(filter, projection, {
+        const result = await model.findOne(filter, null, {
             ...queryOptions,
             lean: queryOptions.lean ?? true,
             sort: queryOptions.sort ?? { createdAt: -1 }
