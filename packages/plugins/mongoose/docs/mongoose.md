@@ -98,7 +98,7 @@ try {
 
 | Cache option | Meaning | Default |
 | --- | --- | --- |
-| `key` | Single schema path used as the lookup key | Required |
+| `key` | Single schema path used as the lookup key: `_id`, a top-level field of the definition, or a dotted path under one, checked at compile time and when the builder is created | Required |
 | `ttl` | Entry lifetime in milliseconds | Required |
 | `maxEntries` | Retained documents; oldest insertion evicted first | `1000` |
 

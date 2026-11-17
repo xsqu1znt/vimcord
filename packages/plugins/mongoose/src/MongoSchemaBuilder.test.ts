@@ -917,6 +917,15 @@ describe("bounded read cache", () => {
         expect(await CachedCooldowns.fetch({ key: "p" })).toBe(cached);
     });
 
+    it("rejects a cache key outside the definition at compile time and at construction", () => {
+        const definition = { key: String, agency: { id: String } };
+        createMongoSchema("typedCacheKeys", definition, { cache: { key: "agency.id", ttl: 1 } });
+        expect(() =>
+            // @ts-expect-error A typo is not a field of the definition.
+            createMongoSchema("typedCacheKeys", definition, { cache: { key: "kye", ttl: 1 } })
+        ).toThrow('Cache key "kye" does not exist on the typedCacheKeys schema');
+    });
+
     it("evicts oldest insertions and expires one-time keys without another read", async () => {
         const builder = attach(
             createMongoSchema("bounded", { key: String }, { cache: { key: "key", ttl: 100, maxEntries: 2 } })

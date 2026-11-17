@@ -117,14 +117,17 @@ type CreateDocInput<Def, Opts> = Parameters<BuilderModel<Def, Opts>["create"]>[0
 type BulkWriteOperations<Def, Opts> = Parameters<BuilderModel<Def, Opts>["bulkWrite"]>[0];
 type WithSession<Options> = Omit<Options, "session"> & { session?: mongoose.ClientSession | null };
 
-/** Mongoose schema options plus an optional lean-document cache. */
-export interface MongoSchemaBuilderOptions extends SchemaOptions {
+// `_id` is always a schema path, and its ObjectId values are valid cache keys.
+type CacheKeyPath<Def> = "_id" | (keyof Def & string) | `${keyof Def & string}.${string}`;
+
+/** Mongoose schema options plus an optional lean-document cache, whose `key` is limited to `Key`. */
+export interface MongoSchemaBuilderOptions<Key extends string = string> extends SchemaOptions {
     /** Version key stored on documents, or false to omit it. @default false */
     versionKey?: SchemaOptions["versionKey"];
     /** Caches full lean single-key reads; omit to disable caching. */
     cache?: {
-        /** The schema path to key the cache on. */
-        key: string;
+        /** The schema path to key the cache on: `_id`, a top-level field of the definition, or a dotted path under one. */
+        key: Key;
         /** How long an entry stays valid, in milliseconds. */
         ttl: number;
         /** Maximum retained documents, evicting the oldest insertion first. @default 1000 */
@@ -191,7 +194,7 @@ function deepFreeze<T>(value: T): T {
 /** Creates a schema builder while preserving literal field and option inference. */
 export function createMongoSchema<
     const Def extends SchemaDefinition<any>,
-    const Opts extends MongoSchemaBuilderOptions = {}
+    const Opts extends MongoSchemaBuilderOptions<CacheKeyPath<Def>> = {}
 >(collection: string, definition: Def, options?: Opts): MongoSchemaBuilder<Def, Opts> {
     return new MongoSchemaBuilder(collection, definition, options);
 }
@@ -199,7 +202,7 @@ export function createMongoSchema<
 /** Wraps an inferred Mongoose schema with lean reads and optional caching. */
 export class MongoSchemaBuilder<
     Def extends SchemaDefinition<any> = SchemaDefinition<any>,
-    Opts extends MongoSchemaBuilderOptions = {}
+    Opts extends MongoSchemaBuilderOptions<CacheKeyPath<Def>> = {}
 > {
     private client: Vimcord | null = null;
     private plugin: MongoosePlugin | null = null;
