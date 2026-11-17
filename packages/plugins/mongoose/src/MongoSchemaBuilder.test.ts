@@ -403,6 +403,7 @@ describe("projection-aware result types", () => {
         const withoutId = await Cooldowns.fetchLatest({}, { projection: { hits: 1, _id: 0 }, sort: { hits: -1 } });
         const updated = await Cooldowns.update({ key: "a" }, bump, { projection: { until: 0, _id: 0 } });
         const fallback = await Cooldowns.fetch({ key: "a" }, { projection: "hits" });
+        const populated = await Cooldowns.fetch({ key: "a" }, { projection: { hits: 1 }, populate: "key" });
 
         expect(included).toEqual({ _id: expect.anything(), hits: 2 });
         expect(withoutId).toEqual({ hits: 2 });
@@ -412,6 +413,7 @@ describe("projection-aware result types", () => {
         expectTypeOf(withoutId).toEqualTypeOf<Pick<Doc, "hits"> | null>();
         expectTypeOf(updated).toEqualTypeOf<Omit<Doc, "until" | "_id"> | null>();
         expectTypeOf(fallback).toEqualTypeOf<Doc | null>();
+        expectTypeOf(populated).toEqualTypeOf<Doc | null>();
     });
 });
 

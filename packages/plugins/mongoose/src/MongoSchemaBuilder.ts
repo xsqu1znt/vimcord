@@ -89,14 +89,16 @@ type ApplyProjection<Doc, P, Mode = FieldModes<P>, Id = IdMode<P>> = [Id] extend
         : [Mode] extends ["exclude"]
           ? Omit<Doc, Exclude<keyof P, "_id"> | (Id extends "exclude" ? "_id" : never)>
           : Doc;
-/** Narrows a lean document to a literal object projection; string, dotted, operator, and widened projections keep the full document. */
-type ProjectedDoc<Doc, QOpts> = QOpts extends { projection: infer P extends object }
-    ? string extends keyof P
-        ? Doc
-        : [Exclude<keyof P, keyof Doc>] extends [never]
-          ? ApplyProjection<Doc, P>
-          : Doc
-    : Doc;
+/** Narrows a lean document to a literal object projection; string, dotted, operator, and widened projections keep the full document, as does any `populate`, since Mongoose selects populated paths itself. */
+type ProjectedDoc<Doc, QOpts> = QOpts extends { populate: unknown }
+    ? Doc
+    : QOpts extends { projection: infer P extends object }
+      ? string extends keyof P
+          ? Doc
+          : [Exclude<keyof P, keyof Doc>] extends [never]
+            ? ApplyProjection<Doc, P>
+            : Doc
+      : Doc;
 /** Reads return lean documents, narrowed by a literal projection, unless the call explicitly requests hydration. */
 type ResolvedDoc<Def, Opts, QOpts> = QOpts extends { lean: false }
     ? HydDoc<Def, Opts>
