@@ -10,6 +10,8 @@ import { MongoosePluginError } from "./MongoosePluginError.js";
 
 interface MigrationRecord {
     _id: string;
+    // Absent on claims written by plugin versions before it was recorded.
+    claimedAt?: Date;
     ranAt?: Date;
 }
 
@@ -166,7 +168,7 @@ export class MongoosePlugin extends VimcordPlugin {
         const deadline = Date.now() + MIGRATION_WAIT_OPTIONS.timeout;
         for (;;) {
             try {
-                await records.insertOne({ _id: id });
+                await records.insertOne({ _id: id, claimedAt: new Date() });
                 return true;
             } catch (error) {
                 if (!isDuplicateKeyError(error)) throw error;
@@ -179,8 +181,9 @@ export class MongoosePlugin extends VimcordPlugin {
                 if (!record) break; // The owning runner released a failed claim; try to claim it.
                 if (record.ranAt) return false;
                 if (Date.now() >= deadline) {
+                    const claimed = record.claimedAt ? ` (claimed at ${record.claimedAt.toISOString()})` : "";
                     throw new MongoosePluginError(
-                        `Migration '${id}' is already running in another runner that did not finish within ${MIGRATION_WAIT_OPTIONS.timeout / 60_000} minutes; a claim left by a killed process must be removed from the _migrations collection by hand`
+                        `Migration '${id}' is already running in another runner${claimed} that did not finish within ${MIGRATION_WAIT_OPTIONS.timeout / 60_000} minutes; a claim left by a killed process must be removed from the _migrations collection by hand`
                     );
                 }
                 await sleep(MIGRATION_WAIT_OPTIONS.pollInterval);

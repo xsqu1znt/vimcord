@@ -91,7 +91,7 @@ describe("run-once migrations", () => {
             );
             expect(second).not.toHaveBeenCalled();
             expect(later).not.toHaveBeenCalled();
-            expect(await records().findOne({ _id: "contended" })).toEqual({ _id: "contended" });
+            expect(await records().findOne({ _id: "contended" })).toEqual({ _id: "contended", claimedAt: expect.any(Date) });
         } finally {
             finish();
             await owner;
@@ -169,7 +169,7 @@ describe("run-once migrations", () => {
         vi.spyOn(mongoose.mongo.Collection.prototype, "deleteOne").mockRejectedValueOnce(cleanupError);
 
         await expect(firstPlugin.onPluginsInstalled()).rejects.toMatchObject({ errors: [error, cleanupError] });
-        expect(await records().findOne({ _id: "cleanup" })).toEqual({ _id: "cleanup" });
+        expect(await records().findOne({ _id: "cleanup" })).toEqual({ _id: "cleanup", claimedAt: expect.any(Date) });
     });
 
     it("skips the connection check when no migrations are registered", async () => {
