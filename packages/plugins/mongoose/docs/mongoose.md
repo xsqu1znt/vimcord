@@ -48,7 +48,7 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 
 | Method | Result or behavior |
 | --- | --- |
-| `fetch(filter?, options?)` | First match or null; `required: true` throws `MongoosePluginError` naming the collection instead |
+| `fetch(filter?, options?)` | First match or null; `required: true` throws `DocumentNotFoundError` instead, a `MongoosePluginError` carrying `collection` and `filter` |
 | `fetchAll(filter?, options?)` | All matches |
 | `fetchLatest(filter, options?)` | First match by `options.sort`, else newest by `createdAt`, or null |
 | `count(filter?, options?)` | Matching document count; unfiltered and session-less, a metadata estimate |

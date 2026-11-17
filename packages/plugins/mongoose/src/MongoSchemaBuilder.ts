@@ -26,6 +26,7 @@ import type { MongoosePlugin } from "./MongoosePlugin.js";
 import mongoose, { Schema } from "mongoose";
 import { Vimcord } from "vimcord";
 import { PLUGIN_NAME } from "./constants.js";
+import { DocumentNotFoundError } from "./DocumentNotFoundError.js";
 import { isDuplicateKeyError } from "./isDuplicateKeyError.js";
 import { MongoosePluginError } from "./MongoosePluginError.js";
 import { sessionContext } from "./sessionContext.js";
@@ -689,23 +690,23 @@ export class MongoSchemaBuilder<
     async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Set true to throw `MongoosePluginError` instead of returning null. @default false */
+            /** Set true to throw `DocumentNotFoundError` instead of returning null. @default false */
             required?: false;
         }
     ): Promise<FetchDoc<Def, Opts, Options> | null>;
     /**
-     * Fetches the first document that matches a filter, throwing `MongoosePluginError` when none exists. Lean unless `options.lean` is false. On a cached builder, lean results are typed readonly because a cache hit returns the frozen entry; copy one before changing it.
+     * Fetches the first document that matches a filter, throwing `DocumentNotFoundError` when none exists. Lean unless `options.lean` is false. On a cached builder, lean results are typed readonly because a cache hit returns the frozen entry; copy one before changing it.
      * @param filter The filter used to match the document
      * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
     async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Throws `MongoosePluginError` when no matching document exists, so the result is never null. */
+            /** Throws `DocumentNotFoundError` when no matching document exists, so the result is never null. */
             required: true;
         }
     ): Promise<FetchDoc<Def, Opts, Options>>;
-    /** Fetches the first matching document; `required` decides between null and a thrown `MongoosePluginError`. */
+    /** Fetches the first matching document; `required` decides between null and a thrown `DocumentNotFoundError`. */
     async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
@@ -735,7 +736,7 @@ export class MongoSchemaBuilder<
                 : await this.readCached(cacheKey, cache.ttl, () =>
                       model.findOne(filter, null, { ...resolvedOptions, lean }).exec()
                   );
-        if (required && !result) throw new MongoosePluginError(`No document in ${this.collection} matches the filter`);
+        if (required && !result) throw new DocumentNotFoundError(this.collection, filter);
 
         return result as FetchDoc<Def, Opts, Options> | null;
     }

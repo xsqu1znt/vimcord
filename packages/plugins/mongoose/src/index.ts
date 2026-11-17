@@ -1,4 +1,5 @@
 export * from "./MongoSchemaBuilder.js";
+export { DocumentNotFoundError } from "./DocumentNotFoundError.js";
 export { isDuplicateKeyError } from "./isDuplicateKeyError.js";
 export { MongoosePlugin } from "./MongoosePlugin.js";
 export type { MongooseOptions } from "./MongoosePlugin.js";
