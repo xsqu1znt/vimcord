@@ -17,7 +17,7 @@ interface MigrationRecord {
 export interface MongooseOptions {
     /** MongoDB URI used by the plugin-owned connection. @default MONGO_URI_DEV in dev mode, otherwise MONGO_URI */
     uri?: string;
-    /** Options passed directly to mongoose.connect(). */
+    /** Options passed to mongoose.connect(); `serverSelectionTimeoutMS` defaults to 10000. */
     connectOptions?: ConnectOptions;
 }
 
@@ -111,8 +111,10 @@ export class MongoosePlugin extends VimcordPlugin {
         this.client.logger.plugin.log(this.name, "Connecting to MongoDB...");
 
         const MAX_RETRIES = 3;
+        // Mongoose's 30s default takes about two minutes over four attempts to fail boot on a wrong host.
+        const connectOptions = { serverSelectionTimeoutMS: 10_000, ...this.connectOptions };
         try {
-            await retryWithBackoff(() => this.mongoose.connect(connectionUri, this.connectOptions), MAX_RETRIES);
+            await retryWithBackoff(() => this.mongoose.connect(connectionUri, connectOptions), MAX_RETRIES);
             this.client.logger.plugin.success(this.name, "Connected to MongoDB");
         } catch (err) {
             this.client.logger.plugin.error(this.name, `Failed to connect after ${MAX_RETRIES} retries`, err as Error);

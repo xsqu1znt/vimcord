@@ -1,6 +1,6 @@
 # Mongoose
 
-The plugin owns an isolated `mongoose.Mongoose` instance. Pass it in the client's plugins before login. Its initial connection has three retries with exponential backoff; failure aborts login. Disconnections and reconnections are logged, health is available through `/ping`, and client destruction disconnects it.
+The plugin owns an isolated `mongoose.Mongoose` instance. Pass it in the client's plugins before login. Its initial connection has three retries with exponential backoff; failure aborts login. Server selection times out after 10 seconds instead of Mongoose's 30, so an unreachable host fails boot in under a minute and operations fail after 10 seconds during an outage instead of hanging for 30; set `connectOptions.serverSelectionTimeoutMS` to change it. Disconnections and reconnections are logged, health is available through `/ping`, and client destruction disconnects it.
 
 ```ts
 import { MongoosePlugin } from "@vimcord/plugin-mongoose";
@@ -11,7 +11,7 @@ const database = new MongoosePlugin({ connectOptions: { maxPoolSize: 10 } });
 | Plugin option | Meaning | Default |
 | --- | --- | --- |
 | `uri` | MongoDB connection URI | `MONGO_URI_DEV` in dev mode, otherwise `MONGO_URI` |
-| `connectOptions` | Options passed to `mongoose.connect()` | Mongoose defaults |
+| `connectOptions` | Options passed to `mongoose.connect()` | Mongoose defaults, except `serverSelectionTimeoutMS: 10000` |
 
 Use the dotenv plugin first when environment loading is needed. Plugin `mongoose` exposes its owning `client` and isolated `mongoose` instance. Connection setup and teardown belong to the client lifecycle.
 

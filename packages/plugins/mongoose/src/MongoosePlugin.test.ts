@@ -44,7 +44,7 @@ describe("initial MongoDB connection", () => {
         await vi.advanceTimersByTimeAsync(5_000);
         await result;
         expect(connect).toHaveBeenCalledTimes(4);
-        expect(connect).toHaveBeenLastCalledWith(uri, connectOptions);
+        expect(connect).toHaveBeenLastCalledWith(uri, { serverSelectionTimeoutMS: 10_000, ...connectOptions });
         expect(gateway).toHaveBeenCalledOnce();
         expect(plugin.mongoose.get("strictQuery")).toBe(true);
         expect(plugin.client).toBe(client);
