@@ -267,20 +267,26 @@ export class MongoSchemaBuilder<
         return plugin;
     }
 
-    /** Compiles the model on first access; the Mongoose plugin must already be installed. */
+    /** Compiles the model on first access and logs a failed background index build; the Mongoose plugin must already be installed. */
     get model(): BuilderModel<Def, Opts> {
         if (this.compiledModel) return this.compiledModel;
         const plugin = this.getPlugin();
+        const logger = this.getClient().logger.plugin;
 
         // Compile model on the plugin's mongoose instance
-        this.compiledModel = plugin.mongoose.model<LeanDoc<Def, Opts>, BuilderModel<Def, Opts>>(
+        const model = plugin.mongoose.model<LeanDoc<Def, Opts>, BuilderModel<Def, Opts>>(
             this.collection,
             this.schema,
             this.collection
         );
-        this.getClient().logger.plugin.debug(PLUGIN_NAME, `[${this.collection}] Compiled!`);
+        // Mongoose builds indexes in the background and reports a failure, such as a unique index over duplicates, only here.
+        model.on("index", (error: unknown) => {
+            if (error) logger.error(PLUGIN_NAME, `[${this.collection}] Index build failed`, error);
+        });
+        this.compiledModel = model;
+        logger.debug(PLUGIN_NAME, `[${this.collection}] Compiled!`);
 
-        return this.compiledModel;
+        return model;
     }
 
     /** Registers an index on this builder's schema. */

@@ -32,7 +32,7 @@ type UserRecord = InferDoc<typeof Users>;
 
 `createMongoSchema(collection, definition, options?)` preserves literal field inference and returns `MongoSchemaBuilder`. Schema options are Mongoose's `SchemaOptions` plus optional `cache`; `versionKey` defaults to false. `schema` exposes the schema for middleware, virtuals, and plugins. `index(fields, options?)` delegates to `schema.index()` and returns the builder.
 
-`model` compiles lazily on the first access or builder operation, after the Mongoose plugin installs. Configure indexes and middleware before that access. It is a non-null typed getter and throws when the client/plugin is unavailable. `collection` is the collection name. Raw Mongoose reads, writes, queries, sessions, and index initialization are available through `model` and the isolated instance.
+`model` compiles lazily on the first access or builder operation, after the Mongoose plugin installs. Configure indexes and middleware before that access. Compiling starts Mongoose's background index build; a failure, such as a unique index over existing duplicate data, is logged through the client logger with the collection name and does not stop boot. Await `model.init()` when startup work must fail on it instead. It is a non-null typed getter and throws when the client/plugin is unavailable. `collection` is the collection name. Raw Mongoose reads, writes, queries, sessions, and index initialization are available through `model` and the isolated instance.
 
 ## Reads and writes
 
