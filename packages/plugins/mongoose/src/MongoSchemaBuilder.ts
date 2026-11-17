@@ -526,7 +526,7 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Updates one document and returns write counts, using updateOne query middleware.
+     * Updates one document and returns write counts only, with no document read; use `update` to get the document back. Uses updateOne query middleware.
      * @param filter Document filter
      * @param update Update object or aggregation pipeline to apply
      * @param options Update options, including opt-in runValidators
@@ -751,7 +751,7 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Updates the first document that matches a filter and returns the updated document.
+     * Updates one document and returns it (the document after the update by default, or null when nothing matched); use `updateOne` when the document is not needed back. Uses findOneAndUpdate query middleware.
      * @param filter The filter used to match the document
      * @param update The update object or aggregation pipeline to apply
      * @param options The query options to pass to Mongoose

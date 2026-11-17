@@ -57,9 +57,9 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 | `create(docOrDocs, options?)` | Hydrated document or array; save validation and middleware |
 | `insertMany(docs, { ordered?, session?, limit? })` | Hydrated array; validation and insertMany middleware, no save middleware |
 | `createUnique(path, doc, generate, maxRetries = 10)` | Generates `path` and creates, retrying collisions on that single-field index; `doc` omits `path` |
-| `update(filter, update, options?)` | Updated document or null; findOneAndUpdate middleware |
+| `update(filter, update, options?)` | Updates one and returns it (after the update by default) or null; findOneAndUpdate middleware. Use `updateOne` when the document is not needed |
 | `upsert(filter, update, options?)` | Updated or inserted document |
-| `updateOne(filter, update, options?)` | MongoDB write counts; updateOne middleware |
+| `updateOne(filter, update, options?)` | Updates one and returns MongoDB write counts only, with no document read; updateOne middleware. Use `update` to get the document back |
 | `updateAll(filter, update, options?)` | MongoDB updateMany write counts |
 | `delete(filter, options?)` | MongoDB deleteOne result |
 | `deleteAll(filter, options?)` | MongoDB deleteMany result |
