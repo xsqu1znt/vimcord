@@ -90,9 +90,9 @@ export interface UxConfig {
         notInGuild: string | null;
         /** Reply for an unmatched subcommand, supporting $PATH. @default "Subcommand '$PATH' was not found." */
         unknownSubcommand: string | null;
-        /** Reply when the module's `environment` excludes the client's mode. @default null */
+        /** Reply when the module's `environment` excludes the client's mode. Null keeps prefix commands silent and sends interactions "This command isn't available right now." @default null */
         environment: string | null;
-        /** Reply when `singleInvocation` skips an overlapping run. @default null */
+        /** Reply when `singleInvocation` skips an overlapping run. Null keeps prefix commands silent and sends interactions "You're already running this command." @default null */
         running: string | null;
         /** Reply when the handler or a gate throws. Errors are still logged. @default "Something went wrong while running this command." */
         error: string | null;

@@ -9,7 +9,7 @@ export default new EventModule({
     name: "ready-log",
     event: "clientReady",
     once: true,
-    execute({ client }) { client.logger.success(`Ready as ${client.user?.tag}`); }
+    execute({ client }) { client.logger.success(`Ready as ${client.user.tag}`); }
 });
 ```
 
@@ -32,8 +32,8 @@ export default new EventModule({
 | `enabled` | Permit invocation | `true` |
 | `requiresReady` | Wait for client readiness | `false` |
 | `environment` | Allowed bot environment | `"both"` |
-| `metadata` | Category, tags, or augmented fields | `{}` |
+| `metadata` | `categories`, `tags`, or augmented fields | `{}` |
 | `singleInvocation` | `{ key: ctx => string }` to skip overlapping work | Disabled |
 | `hooks` | `before`, `onBlocked`, and `onError` | None |
 
-Events share the [module hook lifecycle](commands.md#hooks) but do not use global command hooks or command permissions. Event context's client may not be ready. Modules are unmounted when the client is destroyed.
+Events share the [module hook lifecycle](commands.md#hooks) but do not use global command hooks or command permissions. A `clientReady` handler's `client` is typed ready, so `client.user` is always set; every other event types it `Vimcord<boolean>`, so check `client.isReady()` before reading ready-only fields. Annotate a handler declared apart from its module with `EventContext<"guildMemberAdd">`, or whichever event it handles. Modules are unmounted when the client is destroyed.

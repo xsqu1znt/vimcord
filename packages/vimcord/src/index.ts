@@ -5,6 +5,14 @@ export type {
     SlashCommandAutocompleteContext,
     CommandModuleContext,
     GuildCommandModuleContext,
+    SlashCommandContext,
+    PrefixCommandContext,
+    MessageContextCommandContext,
+    UserContextCommandContext,
+    GuildSlashCommandContext,
+    GuildPrefixCommandContext,
+    GuildMessageContextCommandContext,
+    GuildUserContextCommandContext,
     CommandModuleHookContext,
     AnyCommandHookContext,
     CommandBlock,
@@ -36,7 +44,7 @@ export { ModuleError } from "./errors/ModuleError.js";
 export { PluginError } from "./errors/PluginError.js";
 export { VimcordError } from "./errors/VimcordError.js";
 export { EventModule } from "./modules/EventModule.js";
-export type { EventModuleOptions } from "./modules/EventModule.js";
+export type { EventModuleOptions, EventContext } from "./modules/EventModule.js";
 export { MessageContextCommandModule } from "./modules/commands/MessageContextCommandModule.js";
 export { PrefixCommandModule } from "./modules/commands/PrefixCommandModule.js";
 export { SlashCommandModule } from "./modules/commands/SlashCommandModule.js";

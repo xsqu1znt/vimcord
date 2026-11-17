@@ -66,7 +66,7 @@ describe("testCommandPermissions", () => {
         });
         expect(testCommandPermissions(ctx, { access: { permissions: ["Administrator"] } })).toMatchObject({
             passed: false,
-            reason: MissingPermissionReason.User
+            reason: MissingPermissionReason.MissingUserPermissions
         });
         expect(client.getStaffGuildRoleIds).not.toHaveBeenCalled();
     });
@@ -128,7 +128,7 @@ describe("testCommandPermissions", () => {
                     staff: true
                 }
             })
-        ).toMatchObject({ passed: false, reason: MissingPermissionReason.User });
+        ).toMatchObject({ passed: false, reason: MissingPermissionReason.MissingUserPermissions });
     });
 
     it("uses interaction and prefix channel permission snapshots", async () => {
@@ -167,11 +167,11 @@ describe("testCommandPermissions", () => {
             await testCommandPermissions(ctx, { access: { permissions: [PermissionFlagsBits.BanMembers] } })
         ).toMatchObject({
             passed: false,
-            reason: MissingPermissionReason.User
+            reason: MissingPermissionReason.MissingUserPermissions
         });
         expect(await testCommandPermissions(ctx, { botPermissions: [PermissionFlagsBits.ManageMessages] })).toMatchObject({
             passed: false,
-            reason: MissingPermissionReason.Client
+            reason: MissingPermissionReason.MissingBotPermissions
         });
     });
 
@@ -230,7 +230,7 @@ describe("testCommandPermissions", () => {
                 botPermissions: [PermissionFlagsBits.ManageMessages],
                 access: { staff: true }
             })
-        ).toMatchObject({ passed: false, reason: MissingPermissionReason.Client });
+        ).toMatchObject({ passed: false, reason: MissingPermissionReason.MissingBotPermissions });
     });
 });
 

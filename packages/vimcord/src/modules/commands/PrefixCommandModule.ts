@@ -50,7 +50,7 @@ export class PrefixCommandModule extends AbstractCommandModule<CommandModuleType
     override moduleType: string = "Command:Prefix";
     /** Additional triggers that resolve to this command. */
     readonly aliases: string[];
-    /** Handlers keyed by subcommand name or slash group:subcommand path. */
+    /** Handlers keyed by lowercase canonical subcommand name. Aliases resolve to these names. */
     readonly subcommands: Map<string, ResolvedPrefixSubcommand>;
 
     private readonly subcommandNames: Map<string, string>;

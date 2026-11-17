@@ -14,12 +14,12 @@ import { Logger } from "@/utils/Logger.js";
 
 /** Reason a command's permission check failed. */
 export enum MissingPermissionReason {
-    User = "User",
+    MissingUserPermissions = "MissingUserPermissions",
     UserNotAllowed = "UserNotAllowed",
 
-    Role = "Role",
+    MissingRole = "MissingRole",
 
-    Client = "Client",
+    MissingBotPermissions = "MissingBotPermissions",
     IsBot = "IsBot",
 
     NotInGuild = "NotInGuild",
@@ -54,19 +54,38 @@ export interface CommandRestrictions {
     access?: CommandAccess;
 }
 
-/** Whether access passed, with missing permissions or roles on failure. */
-export type PermissionTestResult =
-    | ModuleTestResult<true>
-    | (ModuleTestResult<false> & {
-          /** Why the operation stopped or the check failed. */
-          reason: MissingPermissionReason;
+/** A failed permission check, discriminated on `reason`; only the missing-permission and missing-role reasons carry what was missing. */
+type PermissionFailure =
+    | {
+          /** Why the check failed. */
+          reason: MissingPermissionReason.MissingUserPermissions;
           /** Permissions the user lacks in the invoking channel. */
-          missingUserPermissions?: PermissionResolvable[];
+          missingUserPermissions: PermissionResolvable[];
+      }
+    | {
+          /** Why the check failed. */
+          reason: MissingPermissionReason.MissingBotPermissions;
           /** Permissions the bot lacks in the invoking channel. */
-          missingClientPermissions?: PermissionResolvable[];
+          missingBotPermissions: PermissionResolvable[];
+      }
+    | {
+          /** Why the check failed. */
+          reason: MissingPermissionReason.MissingRole;
           /** Configured roles the user does not hold. */
-          missingRoles?: RoleResolvable[];
-      });
+          missingRoles: RoleResolvable[];
+      }
+    | {
+          /** Why the check failed. */
+          reason: Exclude<
+              MissingPermissionReason,
+              | MissingPermissionReason.MissingUserPermissions
+              | MissingPermissionReason.MissingBotPermissions
+              | MissingPermissionReason.MissingRole
+          >;
+      };
+
+/** Whether access passed. A failure is discriminated on `reason`, carrying the missing permissions or roles where they apply. */
+export type PermissionTestResult = ModuleTestResult<true> | (ModuleTestResult<false> & PermissionFailure);
 
 type CommandMember = GuildMember | APIInteractionGuildMember | null;
 type FailedPermissionTest = Extract<PermissionTestResult, { passed: false }>;
@@ -97,7 +116,7 @@ function getPrefixChannelPermissions(message: Message, member: GuildMember | nul
 function testRoles(member: CommandMember, requiredRoles: RoleResolvable[] | undefined): PermissionTestResult {
     if (!requiredRoles?.length) return { passed: true };
     if (!requiredRoles.some(role => hasRole(member, resolveRoleId(role)))) {
-        return { passed: false, reason: MissingPermissionReason.Role, missingRoles: requiredRoles };
+        return { passed: false, reason: MissingPermissionReason.MissingRole, missingRoles: requiredRoles };
     }
 
     return { passed: true };
@@ -112,7 +131,7 @@ function testUserPermissions(
 
     const missing = requiredPermissions.filter(permission => !permissions.has(permission));
     return missing.length
-        ? { passed: false, reason: MissingPermissionReason.User, missingUserPermissions: missing }
+        ? { passed: false, reason: MissingPermissionReason.MissingUserPermissions, missingUserPermissions: missing }
         : { passed: true };
 }
 
@@ -124,18 +143,22 @@ function testUsers(userId: string, users: UserResolvable[] | undefined): Permiss
     return { passed: true };
 }
 
-function testClientPermissions(
+function testBotPermissions(
     permissions: PermissionsBitField | null,
     requiredPermissions: PermissionResolvable[] | undefined
 ): PermissionTestResult {
     if (!requiredPermissions?.length) return { passed: true };
     if (!permissions) {
-        return { passed: false, reason: MissingPermissionReason.Client, missingClientPermissions: requiredPermissions };
+        return {
+            passed: false,
+            reason: MissingPermissionReason.MissingBotPermissions,
+            missingBotPermissions: requiredPermissions
+        };
     }
 
     const missing = requiredPermissions.filter(permission => !permissions.has(permission));
     return missing.length
-        ? { passed: false, reason: MissingPermissionReason.Client, missingClientPermissions: missing }
+        ? { passed: false, reason: MissingPermissionReason.MissingBotPermissions, missingBotPermissions: missing }
         : { passed: true };
 }
 
@@ -205,10 +228,10 @@ export function testCommandPermissions<K extends CommandModuleType>(
 
     let result: PermissionTestResult;
     if (guildId && restrictions.botPermissions?.length) {
-        const clientPermissions = isMessage
+        const botPermissions = isMessage
             ? getPrefixChannelPermissions(source, source.guild?.members.me ?? null)
             : source.appPermissions;
-        result = testClientPermissions(clientPermissions, restrictions.botPermissions);
+        result = testBotPermissions(botPermissions, restrictions.botPermissions);
         if (!result.passed) return result;
     }
 

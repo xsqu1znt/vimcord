@@ -72,7 +72,7 @@ export class EventManager extends AbstractModuleImporter<EventModule, EventModul
 
         this.indexes.set("event", { key: m => m.event, map: new Map(), isArray: true });
         this.indexes.set("name", { key: m => m.name, map: new Map() });
-        this.indexes.set("category", { key: m => m.metadata.category, map: new Map(), isArray: true });
+        this.indexes.set("category", { key: m => m.metadata.categories, map: new Map(), isArray: true });
         this.indexes.set("tag", { key: m => m.metadata.tags, map: new Map(), isArray: true });
     }
 

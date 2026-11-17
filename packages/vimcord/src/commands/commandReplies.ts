@@ -4,18 +4,28 @@ import { MessageFlags } from "discord.js";
 import { uxConfig } from "@/ux/uxConfig.js";
 import { MissingPermissionReason } from "./commandPermissions.js";
 
-/** Picks the configured default reply for a block no `onBlocked` hook took, or `null` to stay silent. Callers skip bot invokers. */
-export function resolveBlockReply(block: CommandBlock): string | null {
+/** Sent to an interaction when `running` or `environment` is null, since an unanswered interaction shows Discord's "did not respond" error. Prefix commands stay silent instead. */
+const INTERACTION_FALLBACKS = {
+    running: "You're already running this command.",
+    environment: "This command isn't available right now."
+} as const;
+
+/**
+ * Picks the configured default reply for a block no `onBlocked` hook took, or `null` to stay silent. Callers skip bot invokers.
+ * @param block The block to answer
+ * @param isInteraction Whether the invocation is an interaction, which must always be answered
+ */
+export function resolveBlockReply(block: CommandBlock, isInteraction: boolean): string | null {
     const messages = uxConfig.command;
     switch (block.kind) {
         case "environment":
-            return messages.environment;
+            return messages.environment ?? (isInteraction ? INTERACTION_FALLBACKS.environment : null);
         case "running":
-            return messages.running;
+            return messages.running ?? (isInteraction ? INTERACTION_FALLBACKS.running : null);
         case "unknownRoute":
             return messages.unknownSubcommand?.replaceAll("$PATH", block.path) ?? null;
         case "permission":
-            if (block.reason === MissingPermissionReason.Client) return messages.botMissingPermissions;
+            if (block.reason === MissingPermissionReason.MissingBotPermissions) return messages.botMissingPermissions;
             if (block.reason === MissingPermissionReason.NotInGuild) return messages.notInGuild;
             return messages.noAccess;
     }

@@ -23,7 +23,7 @@ export abstract class BaseCommandManager<
         super(client);
 
         this.indexes.set("name", { key: m => m.name.toLowerCase(), map: this.names });
-        this.indexes.set("category", { key: m => m.metadata.category, map: new Map(), isArray: true });
+        this.indexes.set("category", { key: m => m.metadata.categories, map: new Map(), isArray: true });
         this.indexes.set("tag", { key: m => m.metadata.tags, map: new Map(), isArray: true });
     }
 
@@ -39,7 +39,7 @@ export abstract class BaseCommandManager<
     override getAll(options: CommandFilter = {}): T[] {
         return Array.from(this.modules.values()).filter(command => {
             if (options.names?.length && !options.names.includes(command.name)) return false;
-            if (options.category && !command.metadata.category?.includes(options.category)) return false;
+            if (options.category && !command.metadata.categories?.includes(options.category)) return false;
             if (options.tag && !command.metadata.tags?.includes(options.tag)) return false;
             return true;
         });

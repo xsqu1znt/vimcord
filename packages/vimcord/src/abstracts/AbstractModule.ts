@@ -114,8 +114,8 @@ export interface ModuleOptions<
 
 /** Project-defined categorization attached to a module. */
 export interface ModuleMetadata {
-    /** Category for categorizing modules. */
-    category?: string[];
+    /** Categories the module belongs to. */
+    categories?: string[];
     /** Tags for categorizing modules. */
     tags?: string[];
 }
@@ -132,6 +132,11 @@ export interface ModuleHooks<
     onBlocked?(ctx: HookCTX, block: Block): Promise<void> | void;
     /** Handles a thrown handler or gate; without a hook, the error is logged and commands also send their default reply. */
     onError?(ctx: HookCTX, error: Error): Promise<void> | void;
+}
+
+/** Whether a module's `environment` admits the client's current mode. Shared by invocation and app command sync. */
+export function matchesEnvironment(environment: ModuleEnvironment, devMode: boolean): boolean {
+    return environment === "both" || environment === (devMode ? "development" : "production");
 }
 
 // --- Abstract Module ---
@@ -201,15 +206,9 @@ export abstract class AbstractModule<
 
     // --- Tests & Rules ---
     protected testEnvironment(ctx: HookCTX): ModuleTestResult {
-        if (this.environment === "both") return { passed: true };
-        if (ctx.client.$devMode && this.environment !== "development") {
-            return { passed: false, reason: "Client is in development mode" };
-        }
-        if (!ctx.client.$devMode && this.environment !== "production") {
-            return { passed: false, reason: "Client is in production mode" };
-        }
-
-        return { passed: true };
+        const devMode = ctx.client.$devMode;
+        if (matchesEnvironment(this.environment, devMode)) return { passed: true };
+        return { passed: false, reason: `Client is in ${devMode ? "development" : "production"} mode` };
     }
 
     protected performTests(ctx: HookCTX): boolean | Promise<boolean> {
@@ -302,7 +301,11 @@ export abstract class AbstractModule<
         });
     }
 
-    /** Execute order: */
+    /**
+     * Runs the module through its enabled, readiness, environment, gate, and single-invocation checks, then its handler. Errors go to `onError` instead of rejecting.
+     * @param args Arguments passed to the module
+     * @returns The handler's return value, or `undefined` when a check stopped it or it threw
+     */
     run(...args: Args): Promise<unknown> {
         return this.invoke(args, result => result.response);
     }

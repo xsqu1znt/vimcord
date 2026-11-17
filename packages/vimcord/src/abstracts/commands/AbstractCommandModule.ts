@@ -216,7 +216,7 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
     /** Sends the configured default reply for a block no hook took. Blocks from a bot invoker stay silent. */
     protected override handleUnobservedBlock(ctx: CommandModuleHookContext<T>, block: CommandBlock): Promise<void> | void {
         if (ctx.user.bot) return;
-        const content = resolveBlockReply(block);
+        const content = resolveBlockReply(block, !("message" in ctx));
         if (content !== null) return this.sendDefaultReply(ctx, content);
     }
 

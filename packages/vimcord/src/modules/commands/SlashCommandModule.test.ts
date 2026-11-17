@@ -84,7 +84,33 @@ describe("SlashCommandModule configuration validation", () => {
                     builder: new SlashCommandBuilder().setName("flat").setDescription("d"),
                     subcommands: { unreachable: { execute: () => undefined } }
                 })
-        ).toThrow(/does not declare any/);
+        ).toThrow(/does not declare: unreachable/);
+    });
+
+    it("rejects a builder subcommand with no handler even when execute is set", () => {
+        expect(
+            () =>
+                new SlashCommandModule({
+                    builder: builderWithSubcommands(),
+                    execute: () => undefined,
+                    subcommands: { ping: { execute: () => undefined } }
+                })
+        ).toThrow(/'manage'.*missing handlers for: pong/);
+    });
+
+    it("rejects a handler the builder does not declare even when execute is set", () => {
+        expect(
+            () =>
+                new SlashCommandModule({
+                    builder: builderWithSubcommands(),
+                    execute: () => undefined,
+                    subcommands: {
+                        ping: { execute: () => undefined },
+                        pong: { execute: () => undefined },
+                        stale: { execute: () => undefined }
+                    }
+                })
+        ).toThrow(/'manage'.*does not declare: stale/);
     });
 });
 
@@ -119,8 +145,16 @@ describe("SlashCommandModule subcommand dispatch", () => {
     it("routes group:subcommand keys and exposes the match on the context", async () => {
         const handler = vi.fn(ctx => ctx.subcommand);
         const module = new SlashCommandModule({
-            builder: builderWithSubcommands(),
-            execute: () => {},
+            builder: b =>
+                b
+                    .setName("manage")
+                    .setDescription("d")
+                    .addSubcommandGroup(group =>
+                        group
+                            .setName("mod")
+                            .setDescription("d")
+                            .addSubcommand(sub => sub.setName("kick").setDescription("d"))
+                    ),
             subcommands: { "mod:kick": { execute: handler } }
         });
         module.inject(createClient());
@@ -221,7 +255,7 @@ describe("SlashCommandModule subcommand dispatch", () => {
         const module = new CustomContextModule({
             builder: builderWithSubcommands(),
             execute: () => {},
-            subcommands: { ping: { execute: handler, deferReply: true } }
+            subcommands: { ping: { execute: handler, deferReply: true }, pong: { execute: handler } }
         });
         module.inject(createClient());
         const interaction = createInteraction("ping");
@@ -262,6 +296,24 @@ describe("SlashCommandModule default replies", () => {
         expect(interaction[method]).toHaveBeenCalledExactlyOnceWith({
             content: "Subcommand 'typo' was not found.",
             ...extra
+        });
+    });
+
+    it("answers an environment block with the built-in sentence while the configured message is null", async () => {
+        const module = new SlashCommandModule({
+            builder: new SlashCommandBuilder().setName("flat").setDescription("d"),
+            environment: "production",
+            execute: () => {}
+        });
+        const client = createClient();
+        Object.assign(client, { $devMode: true });
+        module.inject(client);
+        const interaction = createRepliable();
+
+        await module.run(interaction);
+        expect(interaction.reply).toHaveBeenCalledExactlyOnceWith({
+            content: "This command isn't available right now.",
+            flags: MessageFlags.Ephemeral
         });
     });
 
@@ -323,7 +375,8 @@ describe("guildOnly narrowing", () => {
                         const guildId: string = ctx.interaction.guildId;
                         return guildId;
                     }
-                }
+                },
+                pong: { execute: () => {} }
             }
         });
         new SlashCommandModule({

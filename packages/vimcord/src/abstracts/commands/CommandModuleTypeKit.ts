@@ -154,6 +154,23 @@ export type GuildCommandModuleContext<T extends CommandModuleType> = Omit<
 > &
     CommandTypeMap[T]["guildExtras"];
 
+/** The context a slash command handler receives. */
+export type SlashCommandContext = CommandModuleContext<CommandModuleType.Slash>;
+/** The context a prefix command handler receives. */
+export type PrefixCommandContext = CommandModuleContext<CommandModuleType.Prefix>;
+/** The context a message context menu command handler receives. */
+export type MessageContextCommandContext = CommandModuleContext<CommandModuleType.MessageContext>;
+/** The context a user context menu command handler receives. */
+export type UserContextCommandContext = CommandModuleContext<CommandModuleType.UserContext>;
+/** The context a slash command handler receives when `guildOnly: true` guarantees a guild. */
+export type GuildSlashCommandContext = GuildCommandModuleContext<CommandModuleType.Slash>;
+/** The context a prefix command handler receives when `guildOnly: true` guarantees a guild. */
+export type GuildPrefixCommandContext = GuildCommandModuleContext<CommandModuleType.Prefix>;
+/** The context a message context menu command handler receives when `guildOnly: true` guarantees a guild. */
+export type GuildMessageContextCommandContext = GuildCommandModuleContext<CommandModuleType.MessageContext>;
+/** The context a user context menu command handler receives when `guildOnly: true` guarantees a guild. */
+export type GuildUserContextCommandContext = GuildCommandModuleContext<CommandModuleType.UserContext>;
+
 type ScopedContext<T extends CommandModuleType, InGuild extends boolean> = InGuild extends true
     ? GuildCommandModuleContext<T>
     : CommandModuleContext<T>;
@@ -166,13 +183,16 @@ export type CommandModuleHookContext<T extends CommandModuleType> = CommandModul
 export type AnyCommandHookContext = { [K in CommandModuleType]: CommandModuleHookContext<K> }[CommandModuleType];
 
 // --- Hooks ---
+/** `Omit` applied to each union member, so a discriminated union keeps narrowing. */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 /** Why a command invocation stopped before reaching its handler. */
 export type CommandBlock =
     | ModuleBlock
     | ({
           /** Discriminator identifying the blocked invocation. */
           kind: "permission";
-      } & Omit<
+      } & DistributiveOmit<
           Extract<
               PermissionTestResult,
               {
@@ -249,7 +269,7 @@ type ScopedSubcommand<T extends CommandModuleType, Fields, InGuild extends boole
     Fields &
     (InGuild extends true
         ? {
-              /** Whether to require invocation in a guild. @default false */
+              /** Has no effect: a subcommand under a guild-only parent is always guild-only. */
               guildOnly?: boolean;
               /** Runs the matched subcommand after its restrictions pass. */
               execute(ctx: GuildCommandModuleContext<T>): Promise<unknown> | unknown;
@@ -273,7 +293,7 @@ export type ResolvedSubcommand<T extends CommandModuleType, Fields> = CommandRes
 
 /** Aliases and description for a prefix subcommand. */
 interface PrefixSubcommandFields {
-    /** Additional lowercase triggers for the prefix command. @default [] */
+    /** Additional lowercase names that route to this subcommand. @default [] */
     aliases?: string[];
     /** Short description displayed to users or in discovery. */
     description?: string;
@@ -305,7 +325,7 @@ export type ResolvedSlashSubcommand = ResolvedSubcommand<CommandModuleType.Slash
 
 /** Handlers shared by prefix and slash commands. `T`'s subcommands use `group:subcommand` keys on slash. */
 type RoutedHandlers<T extends CommandModuleType, Subcommand, InGuild extends boolean> = {
-    /** Runs when no subcommand matches. Required when `subcommands` is omitted. */
+    /** Prefix: runs when no subcommand matches. Slash: runs only when no `subcommands` map is given, receiving every builder subcommand. Required when `subcommands` is omitted. */
     execute?(ctx: ScopedContext<T, InGuild>): unknown;
     /** Handlers keyed by subcommand name or slash group:subcommand path. */
     subcommands?: Record<string, Subcommand>;

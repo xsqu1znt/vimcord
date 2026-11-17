@@ -1,4 +1,5 @@
 import type { ClientEvents, Interaction, Message } from "discord.js";
+import type { ModuleEnvironment } from "@/abstracts/AbstractModule.js";
 import type { CommandPrefix } from "./CommandManager.js";
 
 import { Collection, ContextMenuCommandBuilder, InteractionContextType, Routes, SlashCommandBuilder } from "discord.js";
@@ -98,6 +99,7 @@ function deferred() {
 function createRegistrationClient() {
     return {
         user: { id: "app" },
+        $devMode: false,
         isReady: () => true,
         awaitReady: async () => true,
         guilds: { cache: new Collection(Array.from({ length: 12 }, (_, i) => [`guild-${i}`, { id: `guild-${i}` }])) },
@@ -106,10 +108,12 @@ function createRegistrationClient() {
     };
 }
 
-function command(name: string, guilds?: string[]) {
+function command(name: string, guilds?: string[], rules: { enabled?: boolean; environment?: ModuleEnvironment } = {}) {
     return {
         builder: { toJSON: vi.fn(() => ({ name, description: "d", type: 1 as const })) },
-        registration: { guilds, global: !guilds }
+        registration: { guilds, global: !guilds },
+        enabled: rules.enabled ?? true,
+        environment: rules.environment ?? "both"
     };
 }
 
@@ -536,6 +540,39 @@ describe("CommandManager registration preparation", () => {
         ]);
         expect(client.rest.post).not.toHaveBeenCalled();
         expect(client.rest.patch).not.toHaveBeenCalled();
+    });
+
+    it("leaves disabled and wrong-environment modules out of a full sync, so it prunes them", async () => {
+        const client = createRegistrationClient();
+        const manager = new CommandManager(client as unknown as Vimcord);
+        vi.spyOn(manager, "getAllAppCommands").mockReturnValue([
+            command("kept"),
+            command("disabled", undefined, { enabled: false }),
+            command("dev", undefined, { environment: "development" }),
+            command("staff", ["guild-3"], { enabled: false })
+        ] as never);
+        client.rest.get.mockImplementation(async (route: string) =>
+            route.includes("guild-3")
+                ? [{ id: "staff-id", name: "staff", type: 1 }]
+                : [
+                      { id: "disabled-id", name: "disabled", type: 1 },
+                      { id: "dev-id", name: "dev", type: 1 }
+                  ]
+        );
+
+        await manager.push();
+        expect(client.rest.post).toHaveBeenCalledExactlyOnceWith(Routes.applicationCommands("app"), {
+            body: { name: "kept", description: "d", type: 1 }
+        });
+        expect(client.rest.delete.mock.calls).toEqual([
+            [Routes.applicationCommand("app", "disabled-id")],
+            [Routes.applicationCommand("app", "dev-id")]
+        ]);
+
+        // A guild named only by a module that cannot run is still visited and pruned
+        await manager.pushByGuild();
+        expect(client.rest.delete).toHaveBeenLastCalledWith(Routes.applicationGuildCommand("app", "guild-3", "staff-id"));
+        expect(client.rest.post).toHaveBeenCalledOnce();
     });
 
     it("patches by existing identity without replacing unchanged commands or deleting unrelated commands", async () => {

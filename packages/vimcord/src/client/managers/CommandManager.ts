@@ -1,4 +1,5 @@
 import type { GuildResolvable, Interaction, Message, RESTPostAPIApplicationCommandsJSONBody } from "discord.js";
+import type { AbstractModule } from "@/abstracts/AbstractModule.js";
 import type { CommandModuleType } from "@/abstracts/index.js";
 import type {
     MessageContextCommandModule,
@@ -11,6 +12,7 @@ import type { ApplicationCommandRegistrationScope, RemoteApplicationCommand } fr
 import type { CommandFilter } from "./BaseCommandManager.js";
 
 import { Routes } from "discord.js";
+import { matchesEnvironment } from "@/abstracts/AbstractModule.js";
 import { mapWithConcurrency } from "@/utils/arr.js";
 import { resolveGuildId } from "@/utils/clientUtils.js";
 import {
@@ -64,6 +66,11 @@ function isUnfiltered(filter: CommandFilter): boolean {
 function getRegistrationGuildIds(guilds: GuildResolvable[] | undefined): Set<string> | null {
     if (!guilds?.length) return null;
     return new Set(guilds.map(resolveGuildId).filter((id): id is string => id !== null));
+}
+
+/** Whether a module can run in this process. Sync pushes only these, so a full sync prunes the rest from Discord. */
+function canRun(module: Pick<AbstractModule, "enabled" | "environment">, devMode: boolean): boolean {
+    return module.enabled && matchesEnvironment(module.environment, devMode);
 }
 
 function formatSyncResult(result: SyncResult): string {
@@ -168,7 +175,7 @@ export class CommandManager {
     }
 
     /**
-     * Pushes global app commands to the bot application. Without a filter it is a full sync that also deletes remote global commands no loaded module matches; a filtered push never deletes.
+     * Pushes global app commands to the bot application. Modules that are disabled or whose `environment` excludes the current mode are left out. Without a filter it is a full sync that also deletes remote global commands no pushed module matches; a filtered push never deletes.
      * @param options Filter options.
      * @returns Whether command synchronization completed.
      */
@@ -179,7 +186,7 @@ export class CommandManager {
 
         // --- Command Payloads ---
         const commands = this.getAllAppCommands(options)
-            .filter(command => command.registration.global)
+            .filter(command => command.registration.global && canRun(command, this.client.$devMode))
             .map(command => this.prepareCommand(command.builder.toJSON(), "global"));
         if (!commands.length && !prune) {
             this.client.logger.module(COMMAND_MANAGER_LOGGER, "✖ There are no app commands to push");
@@ -219,7 +226,7 @@ export class CommandManager {
     }
 
     /**
-     * Pushes app commands to guilds. With `guilds`, each target gets every matching command except those registered to other guilds. Without it, only commands with `registration.guilds` are pushed, to the guilds they name. Without a filter, remote commands in each targeted guild that are not in its payload are deleted; a filtered push never deletes. A failed guild is logged and the rest continue.
+     * Pushes app commands to guilds. With `guilds`, each target gets every matching command except those registered to other guilds. Without it, only commands with `registration.guilds` are pushed, to the guilds they name. Modules that are disabled or whose `environment` excludes the current mode are left out of every payload, though the guilds they name are still targeted. Without a filter, remote commands in each targeted guild that are not in its payload are deleted; a filtered push never deletes. A failed guild is logged and the rest continue.
      * @param options Filter options and explicit target guilds.
      * @returns Whether every targeted guild synchronized.
      */
@@ -230,16 +237,19 @@ export class CommandManager {
         const explicit = Boolean(options.guilds?.length);
 
         // --- Command Payloads ---
-        const prepared = this.getAllAppCommands(options)
+        const scoped = this.getAllAppCommands(options)
             .map(c => ({ targets: getRegistrationGuildIds(c.registration.guilds), command: c }))
-            .filter(c => explicit || c.targets)
+            .filter(c => explicit || c.targets);
+        const prepared = scoped
+            .filter(c => canRun(c.command, this.client.$devMode))
             .map(c => ({ targets: c.targets, command: this.prepareCommand(c.command.builder.toJSON(), "guild") }));
-        if (!prepared.length) {
+        // A guild named only by a module that cannot run is still visited, so a full sync prunes that module there
+        const guildIds = explicit ? options.guilds! : [...new Set(scoped.flatMap(c => [...c.targets!]))];
+        if (!guildIds.length || (explicit && !prepared.length)) {
             this.client.logger.module(COMMAND_MANAGER_LOGGER, "✖ There are no app commands to register");
             return false;
         }
 
-        const guildIds = explicit ? options.guilds! : [...new Set(prepared.flatMap(c => [...c.targets!]))];
         this.client.logger.module(
             COMMAND_MANAGER_LOGGER,
             `↑ Pushing app commands to ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}...`

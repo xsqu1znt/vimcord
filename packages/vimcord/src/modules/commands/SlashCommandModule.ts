@@ -39,7 +39,7 @@ function getBuilderSubcommandPaths(builder: SlashCommandBuilderResolvable): stri
     return paths;
 }
 
-/** Normalizes and validates subcommand configuration once, at construction, so a misconfigured command fails before it can ever be registered instead of on its first invocation. */
+/** Normalizes and validates subcommand configuration once, at construction, so a misconfigured command fails before it can ever be registered instead of on its first invocation. A non-empty `subcommands` map must match the builder's subcommand paths exactly. */
 function buildSubcommands(
     commandName: string,
     builder: SlashCommandBuilderResolvable,
@@ -60,17 +60,18 @@ function buildSubcommands(
         subcommands.set(path, subcommand);
     }
 
-    if (!options.execute) {
-        const builderPaths = getBuilderSubcommandPaths(builder);
-        if (!builderPaths.length) {
-            throw new ModuleError(`Slash command '${commandName}' has subcommands but its builder does not declare any`);
-        }
-        const missing = builderPaths.filter(path => !subcommands.has(path));
-        if (missing.length) {
-            throw new ModuleError(
-                `Slash command '${commandName}' has no 'execute' handler and is missing subcommands for: ${missing.join(", ")}`
-            );
-        }
+    if (!subcommands.size) return subcommands;
+
+    // Every builder path needs a handler, and every handler a builder path; either gap is a dead or blocked route
+    const builderPaths = getBuilderSubcommandPaths(builder);
+    const missing = builderPaths.filter(path => !subcommands.has(path));
+    const undeclared = [...subcommands.keys()].filter(path => !builderPaths.includes(path));
+    if (missing.length || undeclared.length) {
+        const problems = [
+            missing.length ? `missing handlers for: ${missing.join(", ")}` : "",
+            undeclared.length ? `handlers the builder does not declare: ${undeclared.join(", ")}` : ""
+        ].filter(Boolean);
+        throw new ModuleError(`Slash command '${commandName}' subcommands do not match its builder; ${problems.join("; ")}`);
     }
 
     return subcommands;
