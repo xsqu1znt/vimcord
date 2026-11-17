@@ -57,26 +57,25 @@ export async function useTransaction<T>(
 }
 
 /**
- * Converts expected aborts to failed results after the transaction rejects and rolls back.
- * @param run Starts the whole transaction, e.g. `() => useTransaction(...)`.
- * @param fallback Message for unexpected errors, which are logged. Without it, unexpected errors rethrow.
+ * Runs a transaction and returns its result: `{ success: true, value }` on commit, or `{ success: false, error }` after `abort(message)` rolls it back.
+ * @param fn Callback receiving the transaction session; the driver may retry it
+ * @param options MongoDB transaction options, plus `fallback`
  */
-export async function tryTransaction<T>(run: () => Promise<T>, fallback?: string): Promise<TransactionResult<T>> {
+export async function transaction<T>(
+    fn: (session: ClientSession) => Promise<T>,
+    options: mongo.TransactionOptions & {
+        /** Message returned for unexpected errors, which are logged. Without it, unexpected errors rethrow. */
+        fallback?: string;
+    } = {}
+): Promise<TransactionResult<T>> {
+    const { fallback, ...transactionOptions } = options;
     try {
-        return { success: true, value: await run() };
+        return { success: true, value: await useTransaction(fn, transactionOptions) };
     } catch (error) {
         if (error instanceof TransactionAbort) return { success: false, error: error.message };
         if (fallback === undefined) throw error;
 
-        console.warn(`Transaction failed: ${fallback}`, error);
+        Vimcord.getInstance()?.logger.plugin.error(PLUGIN_NAME, `Transaction failed: ${fallback}`, error);
         return { success: false, error: fallback };
     }
-}
-
-/**
- * Runs a transaction and returns its result, turning `abort()` into `{ success: false }`. The default choice; it equals `tryTransaction(() => useTransaction(fn))`.
- * @param fn Callback receiving the transaction session; the driver may retry it
- */
-export function transaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<TransactionResult<T>> {
-    return tryTransaction(() => useTransaction(fn));
 }

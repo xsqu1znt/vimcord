@@ -120,16 +120,16 @@ const result = await transaction(async () => {
     const destination = await Users.updateOne({ userId: DESTINATION_ID }, { $inc: { points: 1 } });
     if (!destination.matchedCount) abort("The destination no longer exists.");
     return { transferred: 1 };
-});
+}, { fallback: "The transfer failed.", readConcern: "snapshot" });
 if (result.success) console.log(result.value.transferred);
 else console.log(result.error);
 ```
 
-Use `transaction(callback)` by default. It returns `TransactionResult<T>`: `{ success: true, value }` on commit, or `{ success: false, error }` after `abort(message)` rolls the writes back. Unexpected errors still reject. It is exactly `tryTransaction(() => useTransaction(callback))`; reach for those two primitives when you need transaction options or a fallback message.
+Use `transaction(callback, options?)`. It returns `TransactionResult<T>`: `{ success: true, value }` on commit, or `{ success: false, error }` after `abort(message)` rolls the writes back. Options are MongoDB's transaction options (`readConcern`, `writeConcern`, `readPreference`, `maxCommitTimeMS`) plus `fallback`. Without `fallback`, unexpected errors reject. With it, an unexpected error is logged through the client logger and `{ success: false, error: fallback }` is returned. Expected aborts are never logged.
 
-`useTransaction(callback, transactionOptions?)` starts a session on the plugin's isolated connection, runs the driver's transaction wrapper, clears the cache keys its builder writes touched once commit or rollback finishes, and ends the session. The callback receives the session, but builder calls inherit it automatically. Explicit `{ session: null }` opts one operation out. Await all callback work and run transaction operations sequentially. The driver may retry the callback, so perform external side effects after successful completion. MongoDB transactions require a replica set or sharded deployment.
+`useTransaction(callback, transactionOptions?)` is the throwing primitive under `transaction`: it returns the callback's value and rejects on `abort()` like any other error. It starts a session on the plugin's isolated connection, runs the driver's transaction wrapper, clears the cache keys its builder writes touched once commit or rollback finishes, and ends the session. The callback receives the session, but builder calls inherit it automatically. Explicit `{ session: null }` opts one operation out. Await all callback work and run transaction operations sequentially. The driver may retry the callback, so perform external side effects after successful completion. MongoDB transactions require a replica set or sharded deployment.
 
-`abort(message)` throws `TransactionAbort`. Keep `tryTransaction` outside the entire useTransaction call so aborts escape and roll back. It returns `TransactionResult<T>`: `{ success: true, value }` or `{ success: false, error }`. Unexpected errors rethrow; an optional fallback string logs the original error and returns that message. Expected aborts are not logged. The helper itself starts no transaction or retries.
+`abort(message)` throws `TransactionAbort`. Let it escape the callback so the writes roll back; catching it inside the callback commits them.
 
 For a manual session use `database.mongoose.startSession()` and end it in finally; raw calls require that session explicitly. Use the top-level wrapper when builder cache invalidation is needed.
 
