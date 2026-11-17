@@ -389,9 +389,7 @@ describe("update() and upsert() projections", () => {
         expectTypeOf(result!._id);
         // @ts-expect-error Upsert preserves hydration and explicit _id exclusion.
         expectTypeOf(upserted._id);
-        await expect(
-            builder.update({ key: "a" }, { hits: -1 }, { runValidators: true, projection: { hits: 1, _id: 0 } })
-        ).rejects.toThrow();
+        await expect(builder.update({ key: "a" }, { hits: -1 }, { projection: { hits: 1, _id: 0 } })).rejects.toThrow();
         expect(await builder.fetch({ key: "a" })).toMatchObject({ hits: 1 });
     });
 });
@@ -722,7 +720,8 @@ describe("update cache invalidation", () => {
             await CachedCooldowns.fetch({ key: "a" });
             const other = await CachedCooldowns.fetch({ key: "b" });
 
-            await CachedCooldowns.update({ key: "a" }, update);
+            // Unsetting the required key would fail update validation before reaching the cache.
+            await CachedCooldowns.update({ key: "a" }, update, { runValidators: false });
 
             expect(await CachedCooldowns.fetch({ key: "b" })).not.toBe(other);
             expect(await CachedCooldowns.fetch({ key: "a" })).toEqual(

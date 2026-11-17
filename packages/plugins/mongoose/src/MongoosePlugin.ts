@@ -49,7 +49,7 @@ export class MongoosePlugin extends VimcordPlugin {
 
     /** The client that installed this plugin; null until install. */
     readonly client: Vimcord | null = null;
-    /** Isolated Mongoose instance owned by this plugin. */
+    /** Isolated Mongoose instance owned by this plugin, with `runValidators` on by default. */
     readonly mongoose: mongoose.Mongoose;
 
     private readonly uri: string | undefined;
@@ -70,6 +70,8 @@ export class MongoosePlugin extends VimcordPlugin {
         this.uri = uri;
         this.connectOptions = connectOptions;
         this.mongoose = new mongoose.Mongoose();
+        // Updates honour schema rules such as `min` and `enum`; turn off with `mongoose.set` before login or per call.
+        this.mongoose.set("runValidators", true);
     }
 
     /** Acquires plugin resources during client login. */

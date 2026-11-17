@@ -565,7 +565,7 @@ export class MongoSchemaBuilder<
      * Updates one document and returns write counts only, with no document read; use `update` to get the document back. Uses updateOne query middleware.
      * @param filter Document filter
      * @param update Update object or aggregation pipeline to apply
-     * @param options Update options, including opt-in runValidators
+     * @param options Update options; `runValidators: false` skips update validators for this call
      */
     async updateOne(
         filter: QueryFilter<LeanDoc<Def, Opts>>,

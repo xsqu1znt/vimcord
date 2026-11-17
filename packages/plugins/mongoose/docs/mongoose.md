@@ -43,7 +43,7 @@ const document = await Users.fetch({ userId: USER_ID }, { lean: false });
 const points = await Users.fetch({ userId: USER_ID }, { projection: { points: 1 } });
 const page = await Users.fetchAll({}, { sort: { _id: 1 }, skip: 20, limit: 20 });
 const images = await Users.distinct("profile.imageUrl");
-await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidators: true });
+await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } });
 ```
 
 | Method | Result or behavior |
@@ -69,7 +69,9 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } }, { runValidat
 
 `fetch`, `fetchAll`, `fetchLatest`, `update`, and `upsert` return lean objects unless options specify `lean: false`. Lean reads skip virtuals, getters, defaults on reading, and toJSON/toObject transforms. `create` and `insertMany` always return hydrated documents. With a session, including the one a transaction supplies, `create` saves several documents in series (`ordered: true`) unless options set `ordered` themselves.
 
-`update` returns the after document by default; use `returnDocument: "before"` when needed. It may take an aggregation update pipeline, as may updateOne and updateAll. Pipeline stages are not cast to the schema. Updates require opt-in `runValidators` where supported. `upsert` forces upsert true and returnDocument after.
+`update` returns the after document by default; use `returnDocument: "before"` when needed. It may take an aggregation update pipeline, as may updateOne and updateAll. Pipeline stages are not cast to the schema. `upsert` forces upsert true and returnDocument after.
+
+The plugin sets Mongoose's `runValidators` on its isolated instance, so `update`, `upsert`, `updateOne`, and `updateAll` run update validators (`min`, `enum`, `required` on `$unset`, custom validators) without a per-call option. Pass `runValidators: false` to skip them for one call, or call `database.mongoose.set("runValidators", false)` before login to turn them off. Update validators check only the paths an update names: on an upsert they validate `$set` and `$setOnInsert` values, but not values copied from the filter, and they do not enforce `required` on fields the insert leaves out. `$inc` and other arithmetic operators are not validated. Aggregation pipeline updates and `bulkWrite` update operations never run update validators; `bulkWrite` `insertOne` and `replaceOne` validate as documents.
 
 `fetch`, `fetchAll`, and `fetchLatest` take a projection as `options.projection`, Mongoose's own query option. A projected read skips the cache.
 
