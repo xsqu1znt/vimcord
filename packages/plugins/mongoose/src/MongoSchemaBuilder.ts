@@ -69,12 +69,41 @@ type HydDoc<
 
 /** The lean document type a `MongoSchemaBuilder` infers, for naming it as a consumer-facing interface. */
 export type InferDoc<B> = B extends MongoSchemaBuilder<infer Def, infer Opts> ? LeanDoc<Def, Opts> : never;
-/** Reads return lean documents unless the call explicitly requests hydration. */
-type ResolvedDoc<Def, Opts, QOpts> = QOpts extends { lean: false } ? HydDoc<Def, Opts> : LeanDoc<Def, Opts>;
 
-/** Object projections can explicitly exclude `_id` from either lean or hydrated write results. */
-type ProjectedWriteDoc<Def, Opts, QOpts> = QOpts extends { projection: { _id: 0 | false } }
-    ? Omit<ResolvedDoc<Def, Opts, QOpts>, "_id">
+// A widened `number` or `boolean` flag could be either mode, so it reads as "unknown".
+type ProjectionMode<Flag> = [Flag] extends [1 | true] ? "include" : [Flag] extends [0 | false] ? "exclude" : "unknown";
+type FieldModes<P> = { [Key in Exclude<keyof P, "_id">]-?: ProjectionMode<P[Key]> }[Exclude<keyof P, "_id">];
+type IdMode<P> = "_id" extends keyof P ? ProjectionMode<P["_id"]> : "default";
+// Only all-inclusion or all-exclusion flags over top-level fields are modeled; any other shape keeps the full document.
+type ApplyProjection<Doc, P, Mode = FieldModes<P>, Id = IdMode<P>> = [Id] extends ["unknown"]
+    ? Doc
+    : [Mode] extends [never]
+      ? Id extends "include"
+          ? Pick<Doc, "_id" & keyof Doc>
+          : Id extends "exclude"
+            ? Omit<Doc, "_id">
+            : Doc
+      : [Mode] extends ["include"]
+        ? Pick<Doc, (Exclude<keyof P, "_id"> | (Id extends "exclude" ? never : "_id")) & keyof Doc>
+        : [Mode] extends ["exclude"]
+          ? Omit<Doc, Exclude<keyof P, "_id"> | (Id extends "exclude" ? "_id" : never)>
+          : Doc;
+/** Narrows a lean document to a literal object projection; string, dotted, operator, and widened projections keep the full document. */
+type ProjectedDoc<Doc, QOpts> = QOpts extends { projection: infer P extends object }
+    ? string extends keyof P
+        ? Doc
+        : [Exclude<keyof P, keyof Doc>] extends [never]
+          ? ApplyProjection<Doc, P>
+          : Doc
+    : Doc;
+/** Reads return lean documents, narrowed by a literal projection, unless the call explicitly requests hydration. */
+type ResolvedDoc<Def, Opts, QOpts> = QOpts extends { lean: false }
+    ? HydDoc<Def, Opts>
+    : ProjectedDoc<LeanDoc<Def, Opts>, QOpts>;
+
+/** Hydrated write results also drop `_id` for a literal `_id: 0` or `_id: false` projection. */
+type ProjectedWriteDoc<Def, Opts, QOpts> = QOpts extends { lean: false; projection: { _id: 0 | false } }
+    ? Omit<HydDoc<Def, Opts>, "_id">
     : ResolvedDoc<Def, Opts, QOpts>;
 
 /** `update()` returns `null` when nothing matched. An upsert always yields a document, unless `returnDocument` can be `"before"`: an inserted document had no previous state. */
@@ -545,7 +574,7 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Updates the first matching document, or creates it when no document matches. Object projections with `_id: 0` or `_id: false` also omit `_id` from the inferred return type.
+     * Updates the first matching document, or creates it when no document matches. A literal object projection narrows the inferred return type; hydrated results only drop `_id` for `_id: 0` or `_id: false`.
      * @param filter The filter used to match the document
      * @param update The update to apply when a document exists, or create from when it does not
      * @param options The query options to pass to Mongoose
@@ -645,9 +674,9 @@ export class MongoSchemaBuilder<
     /**
      * Fetches the first document that matches a filter, or null when none exists. Lean unless `options.lean` is false.
      * @param filter The filter used to match the document
-     * @param options The query options to pass to Mongoose, including `projection`
+     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
-    async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
             /** Set true to throw `MongoosePluginError` instead of returning null. @default false */
@@ -657,9 +686,9 @@ export class MongoSchemaBuilder<
     /**
      * Fetches the first document that matches a filter, throwing `MongoosePluginError` when none exists. Lean unless `options.lean` is false.
      * @param filter The filter used to match the document
-     * @param options The query options to pass to Mongoose, including `projection`
+     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
-    async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
             /** Throws `MongoosePluginError` when no matching document exists, so the result is never null. */
@@ -667,7 +696,7 @@ export class MongoSchemaBuilder<
         }
     ): Promise<ResolvedDoc<Def, Opts, Options>>;
     /** Fetches the first matching document; `required` decides between null and a thrown `MongoosePluginError`. */
-    async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
             required?: boolean;
@@ -704,9 +733,9 @@ export class MongoSchemaBuilder<
     /**
      * Fetches every document that matches a filter.
      * @param filter The filter used to match documents
-     * @param options The query options to pass to Mongoose, including `projection`
+     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
-    async fetchAll<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    async fetchAll<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options
     ): Promise<ResolvedDoc<Def, Opts, Options>[]> {
@@ -723,9 +752,9 @@ export class MongoSchemaBuilder<
     /**
      * Fetches the latest document that matches a filter.
      * @param filter The filter used to match the document
-     * @param options The query options to pass to Mongoose, including `projection`
+     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
-    async fetchLatest<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options
     ): Promise<ResolvedDoc<Def, Opts, Options> | null> {
@@ -747,7 +776,7 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Updates one document and returns it (the document after the update by default, or null when nothing matched); use `updateOne` when the document is not needed back. Uses findOneAndUpdate query middleware.
+     * Updates one document and returns it (the document after the update by default, or null when nothing matched); use `updateOne` when the document is not needed back. Uses findOneAndUpdate query middleware. A literal object projection narrows the inferred return type; hydrated results only drop `_id` for `_id: 0` or `_id: false`.
      * @param filter The filter used to match the document
      * @param update The update object or aggregation pipeline to apply
      * @param options The query options to pass to Mongoose

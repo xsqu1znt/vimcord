@@ -396,6 +396,27 @@ describe("update() and upsert() projections", () => {
     });
 });
 
+describe("projection-aware result types", () => {
+    it("narrows lean results to literal projections and keeps the full document otherwise", async () => {
+        type Doc = InferDoc<typeof Cooldowns>;
+        await Cooldowns.create({ key: "a", hits: 2 });
+        const included = await Cooldowns.fetch({ key: "a" }, { projection: { hits: 1 } });
+        const excluded = await Cooldowns.fetchAll({}, { projection: { key: 0 } });
+        const withoutId = await Cooldowns.fetchLatest({}, { projection: { hits: 1, _id: 0 }, sort: { hits: -1 } });
+        const updated = await Cooldowns.update({ key: "a" }, bump, { projection: { until: 0, _id: 0 } });
+        const fallback = await Cooldowns.fetch({ key: "a" }, { projection: "hits" });
+
+        expect(included).toEqual({ _id: expect.anything(), hits: 2 });
+        expect(withoutId).toEqual({ hits: 2 });
+        expect(updated).toEqual({ key: "a", hits: 3 });
+        expectTypeOf(included).toEqualTypeOf<Pick<Doc, "_id" | "hits"> | null>();
+        expectTypeOf(excluded).toEqualTypeOf<Omit<Doc, "key">[]>();
+        expectTypeOf(withoutId).toEqualTypeOf<Pick<Doc, "hits"> | null>();
+        expectTypeOf(updated).toEqualTypeOf<Omit<Doc, "until" | "_id"> | null>();
+        expectTypeOf(fallback).toEqualTypeOf<Doc | null>();
+    });
+});
+
 describe("update() with an aggregation pipeline", () => {
     it("computes the new value from the stored document and returns the updated one by default", async () => {
         await Cooldowns.create({ key: "a", hits: 4 });
@@ -891,7 +912,7 @@ describe("bounded read cache", () => {
 
         const projected = await CachedCooldowns.fetch({ key: "p" }, { projection: { hits: 1, _id: 0 } });
         expect(projected).toEqual({ hits: 4 });
-        expectTypeOf(projected).toEqualTypeOf<InferDoc<typeof CachedCooldowns> | null>();
+        expectTypeOf(projected).toEqualTypeOf<Pick<InferDoc<typeof CachedCooldowns>, "hits"> | null>();
         expect(await CachedCooldowns.fetchAll({ key: "p" }, { projection: { key: 1, _id: 0 } })).toEqual([{ key: "p" }]);
         expect(await CachedCooldowns.fetch({ key: "p" })).toBe(cached);
     });
