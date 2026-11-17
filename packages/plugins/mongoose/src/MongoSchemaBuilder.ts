@@ -90,7 +90,7 @@ type ApplyProjection<Doc, P, Mode = FieldModes<P>, Id = IdMode<P>> = [Id] extend
           ? Omit<Doc, Exclude<keyof P, "_id"> | (Id extends "exclude" ? "_id" : never)>
           : Doc;
 /** Narrows a lean document to a literal object projection; string, dotted, operator, and widened projections keep the full document, as does any `populate`, since Mongoose selects populated paths itself. */
-type ProjectedDoc<Doc, QOpts> = QOpts extends { populate: unknown }
+type ProjectedDoc<Doc, QOpts> = "populate" extends keyof QOpts
     ? Doc
     : QOpts extends { projection: infer P extends object }
       ? string extends keyof P
