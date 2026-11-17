@@ -21,11 +21,11 @@ import type {
     UpdateQuery,
     UpdateWithAggregationPipeline
 } from "mongoose";
+import type { MongoosePlugin } from "./MongoosePlugin.js";
 
 import mongoose, { Schema } from "mongoose";
 import { Vimcord } from "vimcord";
 import { PLUGIN_NAME } from "./constants.js";
-import { MongoosePlugin } from "./index.js";
 import { isDuplicateKeyError } from "./isDuplicateKeyError.js";
 import { MongoosePluginError } from "./MongoosePluginError.js";
 import { sessionContext } from "./sessionContext.js";
@@ -222,10 +222,6 @@ export class MongoSchemaBuilder<
     private getPlugin(): MongoosePlugin {
         const client = this.getClient();
         const plugin = this.plugin ?? client.plugins.get<MongoosePlugin>(PLUGIN_NAME, true);
-        if (!plugin) {
-            throw new MongoosePluginError(`Plugin "${PLUGIN_NAME}" is required, but not installed on the client`);
-        }
-
         this.plugin = plugin;
 
         return plugin;

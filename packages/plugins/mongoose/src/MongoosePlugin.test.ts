@@ -1,6 +1,6 @@
 import { Vimcord } from "vimcord";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MongoosePlugin } from "./index.js";
+import { MongoosePlugin } from "./MongoosePlugin.js";
 
 let client: Vimcord | undefined;
 

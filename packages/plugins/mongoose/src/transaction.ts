@@ -1,9 +1,9 @@
 import type { ClientSession, mongo } from "mongoose";
+import type { MongoosePlugin } from "./MongoosePlugin.js";
 import type { TransactionContext } from "./sessionContext.js";
 
 import { Vimcord } from "vimcord";
 import { PLUGIN_NAME } from "./constants.js";
-import { MongoosePlugin } from "./index.js";
 import { MongoosePluginError } from "./MongoosePluginError.js";
 import { sessionContext } from "./sessionContext.js";
 
