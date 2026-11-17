@@ -101,6 +101,13 @@ type ResolvedDoc<Def, Opts, QOpts> = QOpts extends { lean: false }
     ? HydDoc<Def, Opts>
     : ProjectedDoc<LeanDoc<Def, Opts>, QOpts>;
 
+/** Lean `fetch` results on a cached builder may be the frozen cache entry, so their top-level fields are readonly. */
+type FetchDoc<Def, Opts, QOpts> = Opts extends { cache: object }
+    ? QOpts extends { lean: false }
+        ? HydDoc<Def, Opts>
+        : Readonly<ResolvedDoc<Def, Opts, QOpts>>
+    : ResolvedDoc<Def, Opts, QOpts>;
+
 /** Hydrated write results also drop `_id` for a literal `_id: 0` or `_id: false` projection. */
 type ProjectedWriteDoc<Def, Opts, QOpts> = QOpts extends { lean: false; projection: { _id: 0 | false } }
     ? Omit<HydDoc<Def, Opts>, "_id">
@@ -675,7 +682,7 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Fetches the first document that matches a filter, or null when none exists. Lean unless `options.lean` is false.
+     * Fetches the first document that matches a filter, or null when none exists. Lean unless `options.lean` is false. On a cached builder, lean results are typed readonly because a cache hit returns the frozen entry; copy one before changing it.
      * @param filter The filter used to match the document
      * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
@@ -685,9 +692,9 @@ export class MongoSchemaBuilder<
             /** Set true to throw `MongoosePluginError` instead of returning null. @default false */
             required?: false;
         }
-    ): Promise<ResolvedDoc<Def, Opts, Options> | null>;
+    ): Promise<FetchDoc<Def, Opts, Options> | null>;
     /**
-     * Fetches the first document that matches a filter, throwing `MongoosePluginError` when none exists. Lean unless `options.lean` is false.
+     * Fetches the first document that matches a filter, throwing `MongoosePluginError` when none exists. Lean unless `options.lean` is false. On a cached builder, lean results are typed readonly because a cache hit returns the frozen entry; copy one before changing it.
      * @param filter The filter used to match the document
      * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
@@ -697,14 +704,14 @@ export class MongoSchemaBuilder<
             /** Throws `MongoosePluginError` when no matching document exists, so the result is never null. */
             required: true;
         }
-    ): Promise<ResolvedDoc<Def, Opts, Options>>;
+    ): Promise<FetchDoc<Def, Opts, Options>>;
     /** Fetches the first matching document; `required` decides between null and a thrown `MongoosePluginError`. */
     async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
             required?: boolean;
         }
-    ): Promise<ResolvedDoc<Def, Opts, Options> | null> {
+    ): Promise<FetchDoc<Def, Opts, Options> | null> {
         const model = this.model;
         const { required = false, ...queryOptions } = (options ?? {}) as QueryOptions<LeanDoc<Def, Opts>> & {
             required?: boolean;
@@ -730,7 +737,7 @@ export class MongoSchemaBuilder<
                   );
         if (required && !result) throw new MongoosePluginError(`No document in ${this.collection} matches the filter`);
 
-        return result as ResolvedDoc<Def, Opts, Options> | null;
+        return result as FetchDoc<Def, Opts, Options> | null;
     }
 
     /**

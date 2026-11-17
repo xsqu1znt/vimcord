@@ -912,7 +912,11 @@ describe("bounded read cache", () => {
 
         const projected = await CachedCooldowns.fetch({ key: "p" }, { projection: { hits: 1, _id: 0 } });
         expect(projected).toEqual({ hits: 4 });
-        expectTypeOf(projected).toEqualTypeOf<Pick<InferDoc<typeof CachedCooldowns>, "hits"> | null>();
+        expectTypeOf(projected).toEqualTypeOf<Readonly<Pick<InferDoc<typeof CachedCooldowns>, "hits">> | null>();
+        expectTypeOf(cached).toEqualTypeOf<Readonly<InferDoc<typeof CachedCooldowns>> | null>();
+        expectTypeOf(cached!).toExtend<InferDoc<typeof CachedCooldowns>>();
+        // @ts-expect-error Cached documents are frozen, so their fields are readonly.
+        expectTypeOf(() => cached!.hits++);
         expect(await CachedCooldowns.fetchAll({ key: "p" }, { projection: { key: 1, _id: 0 } })).toEqual([{ key: "p" }]);
         expect(await CachedCooldowns.fetch({ key: "p" })).toBe(cached);
     });
