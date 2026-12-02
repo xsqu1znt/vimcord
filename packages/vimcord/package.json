@@ -24,7 +24,7 @@
     "scripts": {
         "build": "tsdown",
         "check": "tsc --noEmit",
-        "format": "prettier --write \"./**/*.{ts,json}\""
+        "format": "prettier --cache --write \"./**/*.{ts,json}\""
     },
     "devDependencies": {
         "@types/node": "^26.6.11",
