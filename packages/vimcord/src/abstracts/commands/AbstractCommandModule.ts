@@ -208,9 +208,11 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
     /** Runs the client's shared gate, then its gate for this kind, then the module's, so no narrower gate can skip a wider one. */
     protected override async runBefore(ctx: CommandModuleHookContext<T>): Promise<boolean> {
         const globals = this.client?.globals.hooks;
-        if (!(await this.callBefore(getSharedCommandHooks<T>(globals)?.before, ctx))) return false;
-        if (!(await this.callBefore(getCommandHooks(this.type, globals)?.before, ctx))) return false;
-        return this.callBefore(this.hooks.before, ctx);
+        const shared = getSharedCommandHooks<T>(globals)?.before;
+        if (shared && !(await this.callBefore(shared, ctx))) return false;
+        const kind = getCommandHooks(this.type, globals)?.before;
+        if (kind && !(await this.callBefore(kind, ctx))) return false;
+        return this.hooks.before ? this.callBefore(this.hooks.before, ctx) : true;
     }
 
     /** Sends the configured default reply for a block no hook took. Blocks from a bot invoker stay silent. */
@@ -236,8 +238,10 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
         }
     }
 
-    /** The matched subcommand, for commands that have them. */
-    protected getSubcommand(_ctx: CommandModuleHookContext<T>): CommandRestrictions | undefined {
+    /** Precomputed restriction entry for the matched subcommand, for commands that have them. */
+    protected getSubcommand(
+        _ctx: CommandModuleHookContext<T>
+    ): { allowBots?: boolean; restrictions?: CommandRestrictions } | undefined {
         return undefined;
     }
 
@@ -259,9 +263,12 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
         const allowBots = subcommand?.allowBots ?? this.allowBots;
         const testRoute = (passed: boolean): boolean | Promise<boolean> => {
             if (!passed) return false;
-            const path = this.findUnknownRoute(ctx);
-            if (path !== undefined) return this.block(ctx, { kind: "unknownRoute", path }).then(() => false);
-            return !subcommand || this.testRestrictions(ctx, pickRestrictions(subcommand), allowBots);
+            if (!subcommand) {
+                const path = this.findUnknownRoute(ctx);
+                if (path !== undefined) return this.block(ctx, { kind: "unknownRoute", path }).then(() => false);
+                return true;
+            }
+            return this.testRestrictions(ctx, subcommand.restrictions, allowBots);
         };
 
         const passed = this.testRestrictions(ctx, this.restrictions, allowBots);

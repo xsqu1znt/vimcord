@@ -104,7 +104,7 @@ export class CommandManager {
     readonly slash: SlashCommandManager;
     readonly context: { message: MessageContextCommandManager; user: UserContextCommandManager };
 
-    private interactionListener: ((interaction: Interaction) => Promise<boolean>) | undefined;
+    private interactionListener: ((interaction: Interaction) => Promise<boolean> | boolean) | undefined;
     private messageListener: ((message: Message) => Promise<boolean> | boolean) | undefined;
     private cachedMentionUserId: string | undefined;
     private cachedMentionPrefixes: string[] = [];
@@ -329,24 +329,24 @@ export class CommandManager {
      * Dispatches a Discord interaction to the matching slash or context command module.
      * @internal
      */
-    dispatchInteraction(interaction: Interaction): Promise<boolean> {
+    dispatchInteraction(interaction: Interaction): Promise<boolean> | boolean {
         if (interaction.isChatInputCommand()) {
             const command = this.slash.getByName(interaction.commandName);
-            return command ? command.dispatch(interaction) : Promise.resolve(false);
+            return command ? command.dispatch(interaction) : false;
         }
         if (interaction.isMessageContextMenuCommand()) {
             const command = this.context.message.getByName(interaction.commandName);
-            return command ? command.dispatch(interaction) : Promise.resolve(false);
+            return command ? command.dispatch(interaction) : false;
         }
         if (interaction.isUserContextMenuCommand()) {
             const command = this.context.user.getByName(interaction.commandName);
-            return command ? command.dispatch(interaction) : Promise.resolve(false);
+            return command ? command.dispatch(interaction) : false;
         }
         // Autocomplete bypasses command tests and usage timing; it fires on every keystroke.
         if (interaction.isAutocomplete()) {
-            return this.slash.getByName(interaction.commandName)?.handleAutocomplete(interaction) ?? Promise.resolve(false);
+            return this.slash.getByName(interaction.commandName)?.handleAutocomplete(interaction) ?? false;
         }
-        return Promise.resolve(false);
+        return false;
     }
 
     /** Resolves a function prefix once for this message. A failed resolver ignores the message. */
@@ -379,21 +379,27 @@ export class CommandManager {
      * Dispatches a Discord message to the matching prefix command module.
      * @internal
      */
-    dispatchMessage(message: Message, allowedPrefixes: string[], options: DispatchMessageOptions = {}): Promise<boolean> {
+    dispatchMessage(
+        message: Message,
+        allowedPrefixes: string[],
+        options: DispatchMessageOptions = {}
+    ): Promise<boolean> | boolean {
+        if (!message.content) return false;
+
         const prefix = this.findLongestPrefix(
             message.content,
             allowedPrefixes,
             options.allowMention ? this.getMentionPrefixes() : undefined
         );
-        if (!prefix) return Promise.resolve(false);
+        if (!prefix) return false;
 
         // The first token after the prefix is the command name or alias
         PREFIX_TRIGGER.lastIndex = prefix.length;
         const trigger = PREFIX_TRIGGER.exec(message.content)?.[0];
-        if (!trigger) return Promise.resolve(false);
+        if (!trigger) return false;
 
         const command = this.prefix.getByTrigger(trigger);
-        if (!command) return Promise.resolve(false);
+        if (!command) return false;
 
         return command.dispatch(message, prefix, trigger);
     }

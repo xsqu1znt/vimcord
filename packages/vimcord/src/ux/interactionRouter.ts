@@ -53,7 +53,7 @@ class InteractionRouter {
                     : i.type === InteractionType.MessageComponent
                       ? this.messages.get(i.message.id)
                       : undefined;
-            for (const route of [...(routes ?? [])]) route.events.emit(Events.InteractionCreate, i);
+            this.forward(routes, Events.InteractionCreate, i);
         },
         [Events.MessageDelete]: (m: { id: string }) => this.forward(this.messages.get(m.id), Events.MessageDelete, m),
         [Events.MessageBulkDelete]: (messages: Map<string, unknown>) => {
@@ -70,7 +70,12 @@ class InteractionRouter {
     constructor(private readonly client: Client) {}
 
     private forward(routes: Set<Route> | undefined, event: string, data: unknown): void {
-        for (const route of [...(routes ?? [])]) route.events.emit(event, data);
+        if (!routes?.size) return;
+        if (routes.size === 1) {
+            routes.values().next().value!.events.emit(event, data);
+            return;
+        }
+        for (const route of [...routes]) route.events.emit(event, data);
     }
 
     create<I extends CollectedInteraction>(

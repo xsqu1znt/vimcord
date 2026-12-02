@@ -15,7 +15,7 @@ import type { CommandRestrictions } from "@/commands/commandPermissions.js";
 import { ApplicationCommandOptionType, SlashCommandBuilder } from "discord.js";
 import { AbstractCommandModule, CommandModuleType } from "@/abstracts/index.js";
 import { resolveDeferReply } from "@/commands/commandDeferral.js";
-import { warnUnrecognizedAccessKeys } from "@/commands/commandPermissions.js";
+import { pickRestrictions, warnUnrecognizedAccessKeys } from "@/commands/commandPermissions.js";
 import { applyGuildOnlyContexts, resolveRegistration } from "@/commands/commandRegistration.js";
 import { ModuleError } from "@/errors/ModuleError.js";
 
@@ -103,6 +103,7 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
     /** Handler returning choices for the focused slash option. */
     readonly autocomplete: SlashCommandAutocompleteHandler | undefined;
 
+    private readonly subcommandRestrictions = new Map<string, { allowBots?: boolean; restrictions?: CommandRestrictions }>();
     private readonly configuredExecute: ((ctx: CommandModuleContext<CommandModuleType.Slash>) => unknown) | undefined;
 
     constructor(options: SlashCommandModuleOptions) {
@@ -121,6 +122,9 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
         this.deferReply = options.deferReply;
         this.registration = resolveRegistration(options.registration);
         this.subcommands = subcommands;
+        for (const [path, sub] of subcommands) {
+            this.subcommandRestrictions.set(path, { allowBots: sub.allowBots, restrictions: pickRestrictions(sub) });
+        }
         this.autocomplete = options.autocomplete;
         this.configuredExecute = options.execute as typeof this.configuredExecute;
         this.directExecution = new.target === SlashCommandModule;
@@ -162,13 +166,12 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
 
     protected override getSubcommand(
         ctx: CommandModuleHookContext<CommandModuleType.Slash>
-    ): CommandRestrictions | undefined {
-        return ctx.subcommand ? this.subcommands.get(ctx.subcommand) : undefined;
+    ): { allowBots?: boolean; restrictions?: CommandRestrictions } | undefined {
+        return ctx.subcommand ? this.subcommandRestrictions.get(ctx.subcommand) : undefined;
     }
 
     protected override findUnknownRoute(ctx: CommandModuleHookContext<CommandModuleType.Slash>): string | undefined {
-        if (!ctx.subcommand || this.subcommands.has(ctx.subcommand)) return undefined;
-        return ctx.subcommand;
+        return ctx.subcommand ?? undefined;
     }
 
     protected override canExecuteDirectly(): boolean {

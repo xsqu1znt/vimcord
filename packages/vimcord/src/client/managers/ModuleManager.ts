@@ -1,4 +1,5 @@
 import type { Vimcord } from "@/client/Vimcord.js";
+import type { ImportedModule } from "@/utils/import.js";
 
 import { ModuleError } from "@/errors/ModuleError.js";
 import {
@@ -8,7 +9,7 @@ import {
     SlashCommandModule,
     UserContextCommandModule
 } from "@/modules/index.js";
-import { importModulesFromDir } from "@/utils/import.js";
+import { importModuleFiles, importModulesFromDir, isTSOrJS, walkModuleDir } from "@/utils/import.js";
 import { CommandManager } from "./CommandManager.js";
 import { EventManager } from "./EventManager.js";
 
@@ -46,12 +47,6 @@ const CONVENTIONAL_SUFFIXES = {
     events: ".event"
 } as const satisfies Record<keyof AppModuleImports, string>;
 
-/** Expands the directory shorthand into one entry per module type. */
-function expandShorthand(dir: string): AppModuleImports {
-    const entries = Object.entries(CONVENTIONAL_SUFFIXES).map(([key, suffix]) => [key, { dir, suffix }]);
-    return Object.fromEntries(entries) as AppModuleImports;
-}
-
 function describeExport(value: unknown): string {
     if (value === undefined) return "no default export";
     return `a default export of type '${(value as object | null)?.constructor?.name ?? typeof value}'`;
@@ -66,61 +61,102 @@ export class ModuleManager {
         this.events = new EventManager(client);
     }
 
-    /** Imports one configured entry, rejecting any matched file that isn't this entry's module type. `allowEmpty` lets a directory match nothing. */
+    /** Validates imported modules for one entry and registers the whole batch at once to avoid per-module reindexing. */
+    private registerResults<T extends { id: string }>(
+        key: keyof AppModuleImports,
+        moduleClass: abstract new (...args: never[]) => T,
+        manager: { modules: Map<string, T>; register(...modules: T[]): void },
+        results: ImportedModule<{ default?: unknown }>[],
+        dir: string
+    ): void {
+        if (!results.length) return;
+        const batch: T[] = [];
+        const seen = new Set<string>();
+        for (const { module, path } of results) {
+            const value = module.default;
+            if (!(value instanceof moduleClass)) {
+                throw new ModuleError(
+                    `'${path}' has ${describeExport(value)}; modules.${key} expects a ${moduleClass.name}`
+                );
+            }
+            if (manager.modules.has(value.id) || seen.has(value.id)) {
+                throw new ModuleError(`'${path}' has a duplicate module id '${value.id}'`);
+            }
+            seen.add(value.id);
+            batch.push(value);
+        }
+        manager.register(...batch);
+        this.client.logger.debug(
+            `[ModuleManager] Imported ${results.length} ${results.length === 1 ? "module" : "modules"} from '${dir}'`
+        );
+    }
+
+    /** Imports one configured entry, rejecting any matched file that isn't this entry's module type. */
     private async loadEntry<T extends { id: string }>(
         key: keyof AppModuleImports,
         moduleClass: abstract new (...args: never[]) => T,
         manager: { modules: Map<string, T>; register(...modules: T[]): void },
-        entry: AppModuleImportOptions | undefined,
-        allowEmpty: boolean
+        entry: AppModuleImportOptions | undefined
     ): Promise<void> {
         if (!entry) return;
 
-        for (const dir of typeof entry.dir === "string" ? [entry.dir] : entry.dir) {
-            const results = await importModulesFromDir<{ default?: unknown }>(dir, entry.suffix, allowEmpty);
-            for (const { module, path } of results) {
-                const value = module.default;
-                if (!(value instanceof moduleClass)) {
-                    throw new ModuleError(
-                        `'${path}' has ${describeExport(value)}; modules.${key} expects a ${moduleClass.name}`
-                    );
-                }
-                if (manager.modules.has(value.id)) {
-                    throw new ModuleError(`'${path}' has a duplicate module id '${value.id}'`);
-                }
-                manager.register(value);
-            }
-            this.client.logger.debug(
-                `[ModuleManager] Imported ${results.length} ${results.length === 1 ? "module" : "modules"} from '${dir}'`
-            );
+        const dirs = typeof entry.dir === "string" ? [entry.dir] : entry.dir;
+        const imported = await Promise.all(
+            dirs.map(async dir => ({
+                dir,
+                results: await importModulesFromDir<{ default?: unknown }>(dir, entry.suffix, false)
+            }))
+        );
+        for (const { dir, results } of imported) {
+            this.registerResults(key, moduleClass, manager, results, dir);
         }
     }
 
     /**
-     * Imports the modules configured on the client. A directory string loads every conventional suffix under it, and a type with no files is fine there.
+     * Imports the modules configured on the client. A directory string loads every conventional suffix under it in one walk, and a type with no files is fine there.
      * @internal `login()` calls this; configure modules through the `modules` client option.
      */
     async load(modules: AppModules): Promise<void> {
-        const shorthand = typeof modules === "string";
-        const imports = shorthand ? expandShorthand(modules) : modules;
+        if (typeof modules === "string") {
+            const { root, files } = walkModuleDir(modules);
+            const entries = [
+                ["slashCommands", SlashCommandModule, this.commands.slash],
+                ["prefixCommands", PrefixCommandModule, this.commands.prefix],
+                ["messageContextCommands", MessageContextCommandModule, this.commands.context.message],
+                ["userContextCommands", UserContextCommandModule, this.commands.context.user],
+                ["events", EventModule, this.events]
+            ] as const;
 
-        await this.loadEntry("slashCommands", SlashCommandModule, this.commands.slash, imports.slashCommands, shorthand);
-        await this.loadEntry("prefixCommands", PrefixCommandModule, this.commands.prefix, imports.prefixCommands, shorthand);
-        await this.loadEntry(
-            "messageContextCommands",
-            MessageContextCommandModule,
-            this.commands.context.message,
-            imports.messageContextCommands,
-            shorthand
-        );
-        await this.loadEntry(
-            "userContextCommands",
-            UserContextCommandModule,
-            this.commands.context.user,
-            imports.userContextCommands,
-            shorthand
-        );
-        await this.loadEntry("events", EventModule, this.events, imports.events, shorthand);
+            const imported = await Promise.all(
+                entries.map(async ([key, moduleClass, manager]) => {
+                    const matched = files.filter(file => isTSOrJS(file, CONVENTIONAL_SUFFIXES[key]));
+                    const results = await importModuleFiles<{ default?: unknown }>(modules, root, matched);
+                    return { key, moduleClass, manager, results };
+                })
+            );
+            for (const { key, moduleClass, manager, results } of imported) {
+                this.registerResults(key, moduleClass as never, manager as never, results, modules);
+            }
+            return;
+        }
+
+        await Promise.all([
+            this.loadEntry("slashCommands", SlashCommandModule, this.commands.slash, modules.slashCommands),
+            this.loadEntry("prefixCommands", PrefixCommandModule, this.commands.prefix, modules.prefixCommands),
+            this.loadEntry(
+                "messageContextCommands",
+                MessageContextCommandModule,
+                this.commands.context.message,
+                modules.messageContextCommands
+            ),
+            this.loadEntry(
+                "userContextCommands",
+                UserContextCommandModule,
+                this.commands.context.user,
+                modules.userContextCommands
+            ),
+            this.loadEntry("events", EventModule, this.events, modules.events)
+        ]);
     }
 
     /** Removes the command listeners and unloads all modules. */

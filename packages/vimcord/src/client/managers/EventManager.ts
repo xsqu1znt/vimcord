@@ -147,23 +147,34 @@ export class EventManager extends AbstractModuleImporter<EventModule, EventModul
             if (onceIds.length) this.unregister(...onceIds);
         }
 
-        // `Promise.all` is safe here because the callback below never rejects
-        await Promise.all(
-            events.map(e => {
-                try {
-                    return Promise.resolve(e.run(...args)).catch(err => {
-                        this.client.logger.error(
-                            `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
-                            err as Error
-                        );
-                    });
-                } catch (err) {
-                    this.client.logger.error(
-                        `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
-                        err as Error
+        const runOne = (e: EventModule): Promise<void> | void => {
+            try {
+                const result = e.run(...args);
+                if (result instanceof Promise) {
+                    return result.then(
+                        () => {},
+                        err => {
+                            this.client.logger.error(
+                                `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
+                                err as Error
+                            );
+                        }
                     );
                 }
-            })
-        );
+            } catch (err) {
+                this.client.logger.error(
+                    `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
+                    err as Error
+                );
+            }
+        };
+
+        if (events.length === 1) {
+            await runOne(events[0]!);
+            return;
+        }
+
+        // `Promise.all` is safe here because `runOne` catches both sync throws and rejections
+        await Promise.all(events.map(runOne));
     }
 }

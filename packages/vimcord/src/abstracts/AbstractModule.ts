@@ -199,9 +199,7 @@ export abstract class AbstractModule<
 
     /** Attaches the owning client before the module can run. */
     inject(client: Vimcord): void {
-        if (!this.client) {
-            (this as { client: Vimcord | null }).client = client;
-        }
+        (this as { client: Vimcord | null }).client = client;
     }
 
     // --- Tests & Rules ---
