@@ -179,7 +179,7 @@ export class TestDiscord {
         if (existing) return existing;
         const channel = textChannelPayload(id, this.ids.guild);
         this.channels.set(id, channel);
-        gatewayActions(this.client).ChannelCreate.handle(channel);
+        gatewayActions(this.client).ChannelCreate.handle(structuredClone(channel));
         return channel;
     }
 
@@ -190,7 +190,7 @@ export class TestDiscord {
         if (existing?.type === ChannelType.DM) return existing;
         const channel = dmChannelPayload(id, recipient);
         this.channels.set(id, channel);
-        addToCache(this.client.channels, channel);
+        addToCache(this.client.channels, structuredClone(channel));
         return channel;
     }
 
