@@ -517,12 +517,15 @@ export class TestDiscord {
     /** Stores a new bot message and echoes MESSAGE_CREATE. Ephemeral messages have no gateway event, so they are only cached. */
     private storeCreated(message: APIMessage): void {
         this.messages.set(message.id, message);
+        // Clone before handing to discord.js: its handlers mutate raw payloads (e.g. `mention.member.user = mention`),
+        // which would turn `message` circular before `jsonResponse` stringifies it.
+        const copy = structuredClone(message);
         if ((message.flags ?? 0) & MessageFlags.Ephemeral) {
             const channel = this.client.channels.cache.get(message.channel_id);
-            if (channel?.isTextBased()) addToCache(channel.messages, message);
+            if (channel?.isTextBased()) addToCache(channel.messages, copy);
             return;
         }
-        gatewayActions(this.client).MessageCreate.handle(message);
+        gatewayActions(this.client).MessageCreate.handle(copy);
     }
 
     /** Applies an edit the way Discord merges it, then echoes MESSAGE_UPDATE so cached messages update in place. */
@@ -543,7 +546,7 @@ export class TestDiscord {
         edited.flags = editable | ((message.flags ?? 0) & MessageFlags.Ephemeral);
 
         this.messages.set(edited.id, edited);
-        const { old, updated } = gatewayActions(this.client).MessageUpdate.handle(edited);
+        const { old, updated } = gatewayActions(this.client).MessageUpdate.handle(structuredClone(edited));
         if (old && updated && !(edited.flags & MessageFlags.Ephemeral)) this.client.emit("messageUpdate", old, updated);
         return edited;
     }
