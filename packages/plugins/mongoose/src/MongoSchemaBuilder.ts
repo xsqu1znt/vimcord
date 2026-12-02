@@ -122,7 +122,15 @@ type UpdateResult<Def, Opts, QOpts> =
     | (QOpts extends { upsert: true } ? ("before" extends QOpts[keyof QOpts & "returnDocument"] ? null : never) : null);
 
 type BuilderSchema<Def, Opts> = Schema<LeanDoc<Def, Opts>>;
-type BuilderModel<Def, Opts> = Model<LeanDoc<Def, Opts>, {}, {}, {}, HydDoc<Def, Opts>, BuilderSchema<Def, Opts>>;
+type BuilderModel<Def, Opts> = Model<
+    LeanDoc<Def, Opts>,
+    {},
+    {},
+    {},
+    HydDoc<Def, Opts>,
+    BuilderSchema<Def, Opts>,
+    LeanDoc<Def, Opts>
+>;
 type CreateDocInput<Def, Opts> = Parameters<BuilderModel<Def, Opts>["create"]>[0];
 type BulkWriteOperations<Def, Opts> = Parameters<BuilderModel<Def, Opts>["bulkWrite"]>[0];
 type WithSession<Options> = Omit<Options, "session"> & { session?: mongoose.ClientSession | null };
