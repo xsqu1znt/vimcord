@@ -1,3 +1,4 @@
+import type { Guild } from "discord.js";
 import type { CommandModuleHookContext, CommandModuleType } from "@/abstracts/commands/CommandModuleTypeKit.js";
 import type { VimcordClientOptions } from "./Vimcord.js";
 
@@ -322,5 +323,28 @@ describe("Vimcord staff identity", () => {
         expect(await client.isBotStaff("helper-user")).toBe(false);
         lookup.mockResolvedValue(["staff-role"]);
         expect(await client.isBotStaff("staff-user")).toBe(true);
+    });
+});
+
+describe("Vimcord.getStaffGuildRoleIds", () => {
+    it("remembers a missing staff guild member until the miss expires or the member is cached", async () => {
+        const client = createClient({ staff: { roles: ["staff-role"], guildId: "staff-guild" } });
+        const member = { roles: { cache: new Map([["staff-role", {}]]) } };
+        const members = { cache: new Map<string, unknown>(), fetch: vi.fn().mockRejectedValue(new Error("Unknown Member")) };
+        vi.spyOn(client, "fetchGuild").mockResolvedValue({ members } as unknown as Guild);
+        const now = vi.spyOn(Date, "now").mockReturnValue(0);
+
+        expect(await client.getStaffGuildRoleIds("user")).toEqual([]);
+        expect(await client.getStaffGuildRoleIds("user")).toEqual([]);
+        expect(members.fetch).toHaveBeenCalledTimes(1);
+
+        now.mockReturnValue(60_000);
+        expect(await client.getStaffGuildRoleIds("user")).toEqual([]);
+        expect(members.fetch).toHaveBeenCalledTimes(2);
+
+        members.cache.set("user", member);
+        members.fetch.mockResolvedValue(member);
+        expect(await client.getStaffGuildRoleIds("user")).toEqual(["staff-role"]);
+        expect(members.fetch).toHaveBeenCalledTimes(3);
     });
 });

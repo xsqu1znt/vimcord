@@ -37,7 +37,7 @@ describe("command usage formatting", () => {
         const logger = new CapturedLogger();
         logger.commandUsed({ ...ENTRY, guildName: undefined, timings: { delivery, pre: 1.25, exec: 5 } });
         expect(text(logger.entries[0]!).join(" ")).toBe(
-            "COMMAND /balance used by maya in Unknown Guild | delivery n/a | pre 1.3ms | exec 5.0ms"
+            "COMMAND /balance used by maya in DMs | delivery n/a | pre 1.3ms | exec 5.0ms"
         );
     });
 
@@ -51,6 +51,6 @@ describe("command usage formatting", () => {
         expect(logger.entries[0]!.at(-1)).toBe(ansis.hex("#0000FF")("| failed"));
         expect(logger.entries[1]![3]).toBe(ansis.hex("#00FF00")("COMMAND"));
         expect(logger.entries[1]!.at(-1)).toBe(ansis.hex("#FF00FF")("| failed"));
-        expect(text(logger.entries[1]!).slice(0, 4)).toEqual(["COMMAND", "/ping", "used by sam", "in Unknown Guild"]);
+        expect(text(logger.entries[1]!).slice(0, 4)).toEqual(["COMMAND", "/ping", "used by sam", "in DMs"]);
     });
 });

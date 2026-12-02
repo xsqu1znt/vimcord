@@ -61,8 +61,6 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
     >();
     /** Command lifecycle hooks. */
     declare readonly hooks: CommandModuleHooks<T>;
-    /** Short command description. */
-    readonly description?: string;
     /** Project-defined display and categorization metadata. */
     declare readonly metadata: CommandModuleMetadata;
 
@@ -86,7 +84,6 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
 
         warnUnrecognizedAccessKeys(this.name, options.access);
         this.deferReply = options.deferReply;
-        this.description = options.description;
         this.restrictions = pickRestrictions(options);
         this.allowBots = options.allowBots;
     }
@@ -130,11 +127,11 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
             pre: executionStartedAt === undefined || startedAt === undefined ? undefined : executionStartedAt - startedAt,
             exec: executionDurationMs
         };
-        const guild = source.guild;
         this.client!.logger.commandUsed({
             commandName: this.name,
             userName: ("author" in source ? source.author : source.user).username,
-            guildName: guild?.name,
+            // A user-installed command can run in a guild the bot never cached
+            guildName: source.guild?.name ?? (source.guildId ? "Unknown Guild" : undefined),
             timings,
             failed: Boolean(error)
         });

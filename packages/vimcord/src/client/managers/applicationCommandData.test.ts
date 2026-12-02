@@ -37,6 +37,10 @@ describe("application command comparison", () => {
         ).toBe(false);
     });
 
+    it("matches a guild-only command against the contexts Discord returns for it", () => {
+        expect(hasChanged({ ...createCommand(), dm_permission: false }, createRemoteCommand([0]), "global")).toBe(false);
+    });
+
     it("sends the global default contexts when a patch restores omitted contexts", () => {
         expect(createApplicationCommandUpdatePayload(createCommand(), "global")).toMatchObject({ contexts: [0, 1, 2] });
         expect(createApplicationCommandUpdatePayload({ ...createCommand(), dm_permission: false }, "global")).toMatchObject({

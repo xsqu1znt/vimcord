@@ -83,6 +83,10 @@ export class PrefixCommandManager extends BaseCommandManager<CommandModuleType.P
         this.indexes.set("alias", { key: m => m.aliases, map: new Map(), isArray: true });
     }
 
+    protected override triggersOf(command: PrefixCommandModule): string[] {
+        return [command.name.toLowerCase(), ...command.aliases];
+    }
+
     getByTrigger(trigger: string): PrefixCommandModule | undefined {
         return this.getByName(trigger) ?? this.getIndex("alias", trigger.toLowerCase(), true)[0];
     }
@@ -269,7 +273,7 @@ export class CommandManager {
         return !failed;
     }
 
-    /** Clears app commands from the specified guilds, or from every cached guild when omitted. */
+    /** Clears app commands from the specified guilds, or from every cached guild when omitted. Returns `false` if any guild failed. */
     async pullByGuild(options: { guilds?: string[] } = {}): Promise<boolean> {
         const client = await this.getReadyClient("pull app commands by guild");
         if (!client) return false;
@@ -281,17 +285,26 @@ export class CommandManager {
             `↓ Pulling app commands from ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}...`
         );
 
+        let failed = 0;
         await mapWithConcurrency(guildIds, GUILD_SYNC_CONCURRENCY, async guildId => {
-            await client.rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: [] });
             const guildName = client.guilds.cache.get(guildId)?.name ?? "n/a";
-            this.client.logger.module(COMMAND_MANAGER_LOGGER, `Pulled app commands from ${guildName} (${guildId})`);
+            try {
+                await client.rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: [] });
+                this.client.logger.module(COMMAND_MANAGER_LOGGER, `Pulled app commands from ${guildName} (${guildId})`);
+            } catch (error) {
+                failed++;
+                this.client.logger.error(
+                    `[${COMMAND_MANAGER_LOGGER}] Failed to pull app commands from ${guildName} (${guildId})`,
+                    error as Error
+                );
+            }
         });
 
         this.client.logger.module(
             COMMAND_MANAGER_LOGGER,
-            `🗸 Finished pulling app commands from ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}`
+            `🗸 Finished pulling app commands from ${guildIds.length - failed} of ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}`
         );
-        return true;
+        return !failed;
     }
 
     /**

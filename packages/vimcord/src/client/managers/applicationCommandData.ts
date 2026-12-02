@@ -79,19 +79,18 @@ function normalizeApplicationCommandData(
     scope: ApplicationCommandRegistrationScope
 ): Record<string, unknown> {
     const type = command.type ?? 1;
-    const dmPermission = "dm_permission" in command ? command.dm_permission : undefined;
     const nsfw = "nsfw" in command ? command.nsfw : undefined;
     const contexts = "contexts" in command ? command.contexts : undefined;
     const integrationTypes = "integration_types" in command ? command.integration_types : undefined;
 
-    // Discord exposes contexts and integration types only on global commands.
+    // Discord exposes contexts and integration types only on global commands. The deprecated `dm_permission` is
+    // compared through `contexts`, since Discord does not echo it back reliably.
     return normalizeRecord({
         name: command.name,
         type,
         description: type === 1 && "description" in command ? command.description : undefined,
         options: type === 1 && "options" in command ? command.options : undefined,
         default_member_permissions: "default_member_permissions" in command ? command.default_member_permissions : undefined,
-        dm_permission: scope === "global" && dmPermission !== true ? dmPermission : undefined,
         contexts:
             scope === "global" ? normalizeNumberSet(contexts ?? getDefaultApplicationCommandContexts(command)) : undefined,
         integration_types:

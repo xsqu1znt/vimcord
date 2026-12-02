@@ -114,9 +114,9 @@ export class StatusManager {
 
         const activities = this.getActivityList(profile);
         const firstActivity = activities[0];
+        this.pause();
         if (!firstActivity) return;
 
-        this.pause();
         this.lastActivityIndex = 0;
         await this.setActivity(firstActivity, version);
 

@@ -28,6 +28,9 @@ export type VimcordEvents = {
     ready: [Vimcord];
 };
 
+/** Remembers users missing from the staff guild, so failed staff checks don't fetch the member on every command. */
+const STAFF_ROLE_MISS_CACHE = { ttl: 60_000, maxSize: 1_000 } as const;
+
 /** Discord.js client options plus Vimcord settings. */
 export interface VimcordClientOptions extends ClientOptions, Partial<AppGlobals> {
     /** Bot staff configuration, exposed on `client.staff`. */
@@ -53,7 +56,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     /** The one live Vimcord client for this process. */
     private static instance: Vimcord | undefined;
     /** Global event emitter for Vimcord client lifecycle events. */
-    static $events = new EventEmitter<VimcordEvents>();
+    static $events = new EventEmitter<VimcordEvents>().setMaxListeners(0);
 
     /** Gets the live Vimcord client for this process. */
     static getInstance(): Vimcord | undefined {
@@ -91,6 +94,8 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     private readonly handleAwaitReady = (): void => this.resolveAwaitReady(true);
     private startupBannerHandle: VimcordStartupBannerHandle | undefined;
     private readonly pendingStaffRoleLookups = new Map<string, Promise<string[]>>();
+    /** User ID to the time its staff guild member miss expires. */
+    private readonly staffRoleMisses = new Map<string, number>();
     private readonly moduleImports: AppModules | undefined;
     private readonly commandRouting: CommandRoutingOptions;
     private loginStarted = false;
@@ -245,6 +250,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         this.startupBannerHandle = undefined;
         this.resolveAwaitReady(false);
         this.loginStarted = false;
+        this.staffRoleMisses.clear();
 
         const errors: unknown[] = [];
         try {
@@ -314,7 +320,19 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         return fetchUser(this, user);
     }
 
-    /** Returns the role IDs a user holds in the configured staff guild, sharing concurrent lookups. */
+    private rememberStaffRoleMiss(userId: string): void {
+        this.staffRoleMisses.delete(userId);
+        if (this.staffRoleMisses.size >= STAFF_ROLE_MISS_CACHE.maxSize) {
+            const oldest = this.staffRoleMisses.keys().next().value;
+            if (oldest !== undefined) this.staffRoleMisses.delete(oldest);
+        }
+        this.staffRoleMisses.set(userId, Date.now() + STAFF_ROLE_MISS_CACHE.ttl);
+    }
+
+    /**
+     * Returns the role IDs a user holds in the configured staff guild, sharing concurrent lookups.
+     * A user missing from the guild is remembered for a short time instead of being fetched again.
+     */
     async getStaffGuildRoleIds(userId: string): Promise<string[]> {
         if (!this.staff.guildId) return [];
 
@@ -323,8 +341,17 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
 
         const lookup = (async () => {
             const guild = await this.fetchGuild(this.staff.guildId);
-            const member = await guild?.members.fetch(userId).catch(() => null);
-            return member ? [...member.roles.cache.keys()] : [];
+            if (!guild) return [];
+            if (!guild.members.cache.has(userId) && (this.staffRoleMisses.get(userId) ?? 0) > Date.now()) return [];
+
+            const member = await guild.members.fetch(userId).catch(() => null);
+            if (!member) {
+                this.rememberStaffRoleMiss(userId);
+                return [];
+            }
+
+            this.staffRoleMisses.delete(userId);
+            return [...member.roles.cache.keys()];
         })();
 
         this.pendingStaffRoleLookups.set(userId, lookup);

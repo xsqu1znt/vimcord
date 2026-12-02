@@ -47,7 +47,7 @@ export { ModuleError } from "./errors/ModuleError.js";
 export { PluginError } from "./errors/PluginError.js";
 export { VimcordError } from "./errors/VimcordError.js";
 export { EventModule } from "./modules/EventModule.js";
-export type { EventModuleOptions, EventContext } from "./modules/EventModule.js";
+export type { EventModuleOptions, EventContext, VimcordClientEvents } from "./modules/EventModule.js";
 export { MessageContextCommandModule } from "./modules/commands/MessageContextCommandModule.js";
 export { PrefixCommandModule } from "./modules/commands/PrefixCommandModule.js";
 export { SlashCommandModule } from "./modules/commands/SlashCommandModule.js";
@@ -87,10 +87,18 @@ export type {
     PaginatorChapterInput,
     PaginateEvent,
     PaginatorResolveContext,
-    PaginatorOptions
+    PaginatorOptions,
+    PaginatorNav,
+    PaginatorPageLoaderContext
 } from "./ux/paginator.js";
 export { promptMessage } from "./ux/prompt.js";
-export type { PromptStatus, PromptMessageOptions, PromptMessageResult, PromptResolveContext } from "./ux/prompt.js";
+export type {
+    PromptStatus,
+    PromptMessageOptions,
+    PromptMessageResult,
+    PromptResolveContext,
+    PromptButtonResolvable
+} from "./ux/prompt.js";
 export type {
     Participant,
     ParticipantsOption,

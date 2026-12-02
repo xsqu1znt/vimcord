@@ -92,8 +92,6 @@ interface CommandTypeMap {
         };
     };
 
-    // TODO: Verify internally if the correct context type is set on the builder
-
     // Message Context Menu Command
     [CommandModuleType.MessageContext]: {
         args: [interaction: MessageContextMenuCommandInteraction];

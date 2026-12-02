@@ -42,6 +42,12 @@ export function walkModuleDir(dir: string): { root: string; files: string[] } {
     return { root, files: walkFiles(root) };
 }
 
+/** Formats a module path for messages, marking relative paths with `./`. */
+function displayPath(dir: string, filename: string): string {
+    const joined = path.join(dir, filename);
+    return path.isAbsolute(joined) ? joined : `./${joined}`;
+}
+
 /** Imports a list of relative file paths under `root` in parallel, reporting every failure. */
 export async function importModuleFiles<T>(dir: string, root: string, files: string[]): Promise<ImportedModule<T>[]> {
     if (!files.length) return [];
@@ -49,7 +55,7 @@ export async function importModuleFiles<T>(dir: string, root: string, files: str
     const results = await Promise.allSettled(
         files.map(async filename => {
             const moduleUrl = pathToFileURL(path.join(root, filename));
-            return { module: (await import(moduleUrl.href)) as T, path: `./${path.join(dir, filename)}` };
+            return { module: (await import(moduleUrl.href)) as T, path: displayPath(dir, filename) };
         })
     );
 
@@ -59,7 +65,7 @@ export async function importModuleFiles<T>(dir: string, root: string, files: str
     if (failures.length) {
         const details = failures.map(({ i, error }) => {
             const message = error instanceof Error ? error.message : String(error);
-            return `'./${path.join(dir, files[i]!)}': ${message}`;
+            return `'${displayPath(dir, files[i]!)}': ${message}`;
         });
         throw new ModuleError(`Failed to import ${details.join("\n")}`, { cause: failures[0]!.error });
     }

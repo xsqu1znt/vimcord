@@ -32,7 +32,7 @@ export interface VimcordCommandLogData {
     commandName: string;
     /** Display name of the user who ran the command. */
     userName: string;
-    /** Guild name, when available. */
+    /** Guild name; omitted for DMs. */
     guildName?: string;
     /** Fixed timing values in milliseconds. Unavailable or negative values display as `n/a`. */
     timings: { delivery?: number; pre?: number; exec?: number };
@@ -191,7 +191,7 @@ export class VimcordLogger extends Logger {
             style.label,
             ansis.yellow(`/${commandName}`),
             `used by ${userName}`,
-            style.formatGuild(`in ${guildName ?? "Unknown Guild"}`)
+            style.formatGuild(`in ${guildName ?? "DMs"}`)
         ];
         parts.push(
             formatCommandTiming("delivery", timings.delivery),

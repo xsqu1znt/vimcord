@@ -521,6 +521,18 @@ describe("CommandManager registration preparation", () => {
         expect(client.logger.error).toHaveBeenCalledOnce();
     });
 
+    it("keeps pulling other guilds after one fails, and reports the failure", async () => {
+        const client = createRegistrationClient();
+        const manager = new CommandManager(client as unknown as Vimcord);
+        client.rest.put.mockImplementation(async (route: string) => {
+            if (route.includes("guild-1")) throw new Error("Missing Access");
+        });
+
+        expect(await manager.pullByGuild({ guilds: ["guild-1", "guild-2"] })).toBe(false);
+        expect(client.rest.put).toHaveBeenCalledWith(Routes.applicationGuildCommands("app", "guild-2"), { body: [] });
+        expect(client.logger.error).toHaveBeenCalledOnce();
+    });
+
     it("prunes stale global commands only on an unfiltered push", async () => {
         const client = createRegistrationClient();
         const manager = new CommandManager(client as unknown as Vimcord);
@@ -641,6 +653,37 @@ describe("CommandManager registration preparation", () => {
         remote.contexts = [0];
         await manager.push();
         expect(client.rest.put).toHaveBeenCalledOnce();
+    });
+});
+
+describe("CommandManager duplicate triggers", () => {
+    it("rejects a second command with the same name, leaving the manager unchanged", () => {
+        const client = createClient();
+        const execute = () => {};
+        client.modules.commands.slash.register(createApplicationCommand("slash", execute) as SlashCommandModule);
+
+        expect(() =>
+            client.modules.commands.slash.register(createApplicationCommand("slash", execute) as SlashCommandModule)
+        ).toThrow(/reuses 'balance'/);
+        expect(client.modules.commands.slash.getAll()).toHaveLength(1);
+    });
+
+    it("rejects a prefix alias that another prefix command answers to", () => {
+        const client = createClient();
+        const execute = () => {};
+        client.modules.commands.prefix.register(new PrefixCommandModule({ name: "balance", aliases: ["bal"], execute }));
+
+        expect(() =>
+            client.modules.commands.prefix.register(new PrefixCommandModule({ name: "bank", aliases: ["Balance"], execute }))
+        ).toThrow(/reuses 'balance'/);
+        expect(() => client.modules.commands.prefix.register(new PrefixCommandModule({ name: "bal", execute }))).toThrow(
+            /reuses 'bal'/
+        );
+        expect(() =>
+            client.modules.commands.prefix.register(
+                new PrefixCommandModule({ name: "wallet", aliases: ["wallet"], execute })
+            )
+        ).not.toThrow();
     });
 });
 

@@ -153,6 +153,8 @@ export abstract class AbstractModule<
     readonly id: string;
     /** Module name. */
     readonly name: string;
+    /** Short module description. */
+    readonly description?: string;
     /** Project-defined display and categorization metadata. */
     readonly metadata: ModuleMetadata;
 
@@ -178,9 +180,11 @@ export abstract class AbstractModule<
     protected readonly execute: (ctx: ModuleCTX) => unknown;
 
     constructor(options: ModuleOptions<Args, ModuleCTX, HookCTX, Hooks>) {
-        const { id, name, metadata, enabled, requiresReady, environment, singleInvocation, hooks, execute } = options;
+        const { id, name, description, metadata, enabled, requiresReady, environment, singleInvocation, hooks, execute } =
+            options;
         this.id = id ?? createHumanId();
         this.name = name;
+        this.description = description;
         this.metadata = metadata ?? {};
 
         this.enabled = enabled ?? true;
