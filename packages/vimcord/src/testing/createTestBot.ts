@@ -270,7 +270,7 @@ class TestBotRuntime implements TestBot {
         });
         const member = memberPayload(user, roles);
         this.discord.members.set(id, { user, member });
-        addToCache(this.guild.members, member);
+        addToCache(this.guild.members, structuredClone(member));
 
         let handle = this.users.get(id);
         if (!handle) this.users.set(id, (handle = new TestUserHandle(this, id)));
@@ -327,7 +327,7 @@ class TestBotRuntime implements TestBot {
         const turn = new MessageTurnState(id, this.host, channelId, () => this.describeRouting());
         this.turns.set(id, turn);
         this.discord.messageTurns.set(id, turn);
-        const { message } = gatewayActions(this.client).MessageCreate.handle(raw);
+        const { message } = gatewayActions(this.client).MessageCreate.handle(structuredClone(raw));
         if (!message) fail(`discord.js dropped message ${id}`);
         turn.delivered(message);
         return turn;
@@ -350,26 +350,28 @@ class TestBotRuntime implements TestBot {
         this.turns.set(id, turn);
         this.discord.interactions.set(token, turn);
 
-        gatewayActions(this.client).InteractionCreate.handle({
-            id,
-            token,
-            type,
-            version: 1,
-            application_id: this.client.user.id,
-            guild_id: OPTIONS.guildId,
-            guild: { id: OPTIONS.guildId, locale: "en-US", features: [] },
-            channel_id: channelId,
-            channel,
-            member: { ...known.member, permissions: memberPermissions(this.guild.members.cache.get(userId)) },
-            app_permissions: PermissionsBitField.All.toString(),
-            locale: "en-US",
-            guild_locale: "en-US",
-            entitlements: [],
-            authorizing_integration_owners: { 0: OPTIONS.guildId },
-            context: 0,
-            attachment_size_limit: 10 * 1024 * 1024,
-            ...payload
-        });
+        gatewayActions(this.client).InteractionCreate.handle(
+            structuredClone({
+                id,
+                token,
+                type,
+                version: 1,
+                application_id: this.client.user.id,
+                guild_id: OPTIONS.guildId,
+                guild: { id: OPTIONS.guildId, locale: "en-US", features: [] },
+                channel_id: channelId,
+                channel,
+                member: { ...known.member, permissions: memberPermissions(this.guild.members.cache.get(userId)) },
+                app_permissions: PermissionsBitField.All.toString(),
+                locale: "en-US",
+                guild_locale: "en-US",
+                entitlements: [],
+                authorizing_integration_owners: { 0: OPTIONS.guildId },
+                context: 0,
+                attachment_size_limit: 10 * 1024 * 1024,
+                ...payload
+            })
+        );
         return turn.acknowledged;
     }
 

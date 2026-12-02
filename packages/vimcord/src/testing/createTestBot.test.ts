@@ -561,8 +561,11 @@ describe("Discord emulation", () => {
         const mention = new PrefixCommandModule({
             name: "ping-me",
             execute: async ({ message }) => {
-                const sent = await message.reply(`<@${message.author.id}> hello`);
-                await sent.edit(`<@${message.author.id}> updated`);
+                const sent = await message.reply({ content: `<@${message.author.id}> hello`, components: [button("edit")] });
+                new BetterCollector(sent, { idle: 60_000, participants: [message.author] }).on("edit", async i => {
+                    await i.deferUpdate();
+                    await i.editReply({ content: `<@${message.author.id}> updated`, components: [] });
+                });
             }
         });
         const current = await start({ modules: [mention] });
@@ -570,6 +573,9 @@ describe("Discord emulation", () => {
         const run = await player.send(".ping-me");
         const reply = await run.reply();
         await run.done;
+
+        const click = await player.click(reply, "edit");
+        await click.done;
 
         expect(reply.content).toBe("<@player> updated");
         expect(reply.mentions.users.has("player")).toBe(true);
