@@ -1,5 +1,11 @@
 # vimcord
 
+## 5.1.3
+
+### Patch Changes
+
+- [#61](https://github.com/xsqu1znt/vimcord/pull/61) [`e5f27ba`](https://github.com/xsqu1znt/vimcord/commit/e5f27ba449af935fc00c0e0e822a96f1c128197f) Thanks [@xsqu1znt](https://github.com/xsqu1znt)! - Clone raw message, interaction, channel, and member payloads before passing them to discord.js gateway handlers in `vimcord/testing`, preventing circular references when clicking and editing messages that mention guild members.
+
 ## 5.1.2
 
 ### Patch Changes
