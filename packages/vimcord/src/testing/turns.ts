@@ -41,7 +41,11 @@ class MessageQueue {
     }
 
     next(host: TurnHost, describeTimeout: () => string): Promise<string> {
-        if (this.cursor < this.ids.length && !this.waiters.length) return Promise.resolve(this.ids[this.cursor++]!);
+        if (this.cursor < this.ids.length && !this.waiters.length) {
+            const next = this.ids[this.cursor++]!;
+            // Even when pushed before `next()` was called, let the sender finish attaching any collector.
+            return nextMacrotask().then(() => next);
+        }
         return new Promise((resolve, reject) => {
             const cancel = host.schedule(host.timeout, () => {
                 this.waiters.splice(this.waiters.indexOf(waiter), 1);

@@ -556,4 +556,43 @@ describe("Discord emulation", () => {
         );
         await expect(player.user.send("Blocked")).rejects.toMatchObject({ code: 50007 });
     });
+
+    it("delivers bot messages mentioning a guild member without circular JSON errors", async () => {
+        const mention = new PrefixCommandModule({
+            name: "ping-me",
+            execute: async ({ message }) => {
+                const sent = await message.reply(`<@${message.author.id}> hello`);
+                await sent.edit(`<@${message.author.id}> updated`);
+            }
+        });
+        const current = await start({ modules: [mention] });
+        const player = current.user("player");
+        const run = await player.send(".ping-me");
+        const reply = await run.reply();
+        await run.done;
+
+        expect(reply.content).toBe("<@player> updated");
+        expect(reply.mentions.users.has("player")).toBe(true);
+    });
+
+    it("lets a prompt attach its collector even when the reply was queued before reply() was called", async () => {
+        const results: string[] = [];
+        const fastPrompt = new PrefixCommandModule({
+            name: "fast",
+            execute: async ({ message }) => {
+                const res = await promptMessage(message, { content: "Confirm?" });
+                results.push(res.status);
+            }
+        });
+        const current = await start({ modules: [fastPrompt] });
+        const player = current.user("player");
+        const run = await player.send(".fast");
+        // Yield once so promptMessage sends its reply before we call `run.reply()`.
+        await Promise.resolve();
+        const prompt = await run.reply();
+        await player.click(prompt, "prompt:confirm");
+        await run.done;
+
+        expect(results).toEqual(["confirmed"]);
+    });
 });
