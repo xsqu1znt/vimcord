@@ -1,5 +1,11 @@
 # vimcord
 
+## 5.1.2
+
+### Patch Changes
+
+- [#59](https://github.com/xsqu1znt/vimcord/pull/59) [`56a1b88`](https://github.com/xsqu1znt/vimcord/commit/56a1b884a4d3d9ac580207f1cc6f0ea07f36c398) Thanks [@xsqu1znt](https://github.com/xsqu1znt)! - Fix `vimcord/testing` crashing with circular JSON when bot messages mention guild members (clone raw payloads before passing to discord.js gateway handlers), and yield one macrotask in `MessageQueue.next()` when a reply was queued before `reply()` was called so collectors attach before immediate clicks.
+
 ## 5.1.1
 
 ### Patch Changes
