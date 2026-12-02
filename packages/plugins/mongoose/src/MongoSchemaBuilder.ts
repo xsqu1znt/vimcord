@@ -143,13 +143,13 @@ type CacheKeyPath<Def> = "_id" | (keyof Def & string) | `${keyof Def & string}.$
 export interface MongoSchemaBuilderOptions<Key extends string = string> extends SchemaOptions {
     /** Version key stored on documents, or `false` to omit it. @default false */
     versionKey?: SchemaOptions["versionKey"];
-    /** Caches lean single-key `fetch()` reads; omit to disable caching. */
+    /** Caches lean single-key `fetch()` reads, including simple top-level projections served from the cached document; omit to disable caching. */
     cache?: {
         /** Schema path to key the cache on (for example `_id` or `"guildId"`). */
         key: Key;
         /** Entry lifetime in milliseconds. */
         ttl: number;
-        /** Maximum cached documents before evicting the oldest entry. @default 1000 */
+        /** Maximum cached documents before evicting the oldest-inserted entry. Eviction is FIFO, not LRU: reads don't refresh an entry. @default 1000 */
         maxEntries?: number;
     };
 }
@@ -197,17 +197,7 @@ function preservesCacheKey(update: unknown, key: string): boolean {
     });
 }
 
-function isCacheableOptions(options: Record<string, unknown> | undefined): boolean {
-    if (!options) return true;
-    for (const key in options) {
-        const value = options[key];
-        if (value === undefined) continue;
-        if (key === "lean" && value === true) continue;
-        if (key === "session" && value === null) continue;
-        return false;
-    }
-    return true;
-}
+type Projector = (doc: Record<string, unknown>) => Record<string, unknown>;
 
 /** Freezes plain objects and arrays in place, leaving class instances such as ObjectId, Date, Decimal128, and Buffer untouched. Freezing those reaches their internal typed arrays and throws. */
 function deepFreeze<T>(value: T): T {
@@ -247,6 +237,7 @@ export class MongoSchemaBuilder<
     private readonly inFlight = new Map<string, Promise<unknown>>();
     private cacheTimer: ReturnType<typeof setTimeout> | undefined;
     private cacheKeySetters: boolean | undefined;
+    private deselectedPaths: boolean | undefined;
 
     constructor(
         collectionName: string,
@@ -430,6 +421,74 @@ export class MongoSchemaBuilder<
         );
     }
 
+    // `select: false` paths are left out of the cached document, but a projection can ask for them; read once, after schema plugins run.
+    private hasDeselectedPaths(): boolean {
+        if (this.deselectedPaths === undefined) {
+            let found = false;
+            this.schema.eachPath((_path, type) => {
+                if (type.options?.select === false) found = true;
+            });
+            this.deselectedPaths = found;
+        }
+        return this.deselectedPaths;
+    }
+
+    /** Builds a shallow pick/omit for an all-include or all-exclude flag projection over top-level schema keys, or `undefined` for any other shape. */
+    private projectorFor(projection: unknown): Projector | undefined {
+        if (!isPlainObject(projection) || this.hasDeselectedPaths()) return undefined;
+
+        const keys = new Set<string>();
+        let include: boolean | undefined;
+        let keepId = true;
+        for (const key in projection) {
+            const flag = projection[key];
+            // Operators such as `$elemMatch`, `$slice`, and `$meta` arrive as objects and fail this check.
+            if (flag !== 0 && flag !== 1 && flag !== true && flag !== false) return undefined;
+            const included = flag === 1 || flag === true;
+            if (key === "_id") {
+                keepId = included;
+                continue;
+            }
+
+            const pathType = this.schema.pathType(key);
+            if (key.includes(".") || key.startsWith("$") || (pathType !== "real" && pathType !== "nested")) return undefined;
+            if (include !== undefined && include !== included) return undefined;
+            include = included;
+            keys.add(key);
+        }
+
+        // `{}` returns the whole document; `{ _id: 1 }` alone keeps only `_id`, `{ _id: 0 }` alone drops only `_id`.
+        if (include === undefined) {
+            if (!Object.hasOwn(projection, "_id")) return doc => doc;
+            include = keepId;
+        }
+        const listedMode = include;
+        return doc => {
+            const projected: Record<string, unknown> = {};
+            for (const key in doc) {
+                if (key === "_id" ? keepId : keys.has(key) === listedMode) projected[key] = doc[key];
+            }
+            return Object.freeze(projected);
+        };
+    }
+
+    /** How a cached document serves a read with these options: `null` for the whole document, a projector, or `undefined` to skip the cache. */
+    private cacheProjector(options: Record<string, unknown> | undefined): Projector | null | undefined {
+        let projection: unknown;
+        for (const key in options) {
+            const value = options[key];
+            if (value === undefined) continue;
+            if (key === "lean" && value === true) continue;
+            if (key === "session" && value === null) continue;
+            if (key === "projection") {
+                projection = value;
+                continue;
+            }
+            return undefined;
+        }
+        return projection === undefined || projection === null ? null : this.projectorFor(projection);
+    }
+
     // One unreferenced timer per builder removes expired one-time keys even when reads stop.
     private scheduleCacheExpiry(): void {
         if (this.cacheTimer || !this.cacheEntries.size) return;
@@ -506,7 +565,7 @@ export class MongoSchemaBuilder<
     async exists(filter: QueryFilter<LeanDoc<Def, Opts>>, options?: QueryOptions<LeanDoc<Def, Opts>>): Promise<boolean> {
         const model = this.model;
         const resolvedOptions = this.resolveOptions(options);
-        if (this.options.cache && isCacheableOptions(resolvedOptions as Record<string, unknown>)) {
+        if (this.options.cache && this.cacheProjector(resolvedOptions as Record<string, unknown>) !== undefined) {
             const cacheKey = this.getCacheKey(filter);
             if (cacheKey !== undefined) {
                 const entry = this.cacheEntries.get(cacheKey);
@@ -649,6 +708,30 @@ export class MongoSchemaBuilder<
         }
     }
 
+    /** Atomically deletes the first matching document and returns it (lean), or `null` when nothing matched. */
+    async fetchAndDelete<
+        const Options extends Pick<QueryOptions<LeanDoc<Def, Opts>>, "sort" | "projection" | "collation" | "session">
+    >(
+        filter: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options
+    ): Promise<ProjectedDoc<LeanDoc<Def, Opts>, Options> | null> {
+        const model = this.model;
+        const queryOptions = this.resolveOptions(options);
+        // `undefined` until the delete settles; `null` when it matched nothing.
+        let deleted: unknown;
+        try {
+            // The model shortcut applies projections twice, dropping `_id: 0` from inclusion projections.
+            deleted = await model.findOne().findOneAndDelete(filter, { ...queryOptions, lean: true });
+            return deleted as ProjectedDoc<LeanDoc<Def, Opts>, Options> | null;
+        } finally {
+            // A filter pinned to one key clears it; otherwise the deleted document names its key, and a failed or projected-away key clears everything.
+            const cacheKeys =
+                this.pinnedCacheKeys(filter, queryOptions.collation) ??
+                (deleted === null ? [] : deleted === undefined ? undefined : this.insertedCacheKeys([deleted]));
+            this.invalidateCache(cacheKeys);
+        }
+    }
+
     /** Returns unique values for a top-level field across matching documents. */
     async distinct<Path extends keyof LeanDoc<Def, Opts> & string>(
         path: Path,
@@ -706,16 +789,22 @@ export class MongoSchemaBuilder<
         }
         const resolvedOptions = this.resolveOptions(queryOptions);
         const lean = resolvedOptions.lean ?? true;
-        const cacheKey =
-            cache && lean === true && isCacheableOptions(resolvedOptions as Record<string, unknown>)
-                ? this.getCacheKey(filter)
-                : undefined;
+        const projector =
+            cache && lean === true ? this.cacheProjector(resolvedOptions as Record<string, unknown>) : undefined;
+        const cacheKey = projector !== undefined ? this.getCacheKey(filter) : undefined;
         const findOptions = options || resolvedOptions.session ? { ...resolvedOptions, lean } : { lean: true };
 
-        const result =
-            cacheKey === undefined || !cache
-                ? await model.findOne(filter, null, findOptions)
-                : await this.readCached(cacheKey, cache.ttl, () => model.findOne(filter, null, findOptions).exec());
+        let result: unknown;
+        if (cacheKey === undefined || !cache) {
+            result = await model.findOne(filter, null, findOptions);
+        } else {
+            // Projected reads load the whole document, so they share one in-flight request and cache entry with full reads.
+            const { projection: _projection, ...fullOptions } = findOptions as QueryOptions<LeanDoc<Def, Opts>>;
+            const doc = await this.readCached(cacheKey, cache.ttl, () =>
+                model.findOne(filter, null, fullOptions).lean<Record<string, unknown>>().exec()
+            );
+            result = doc && projector ? projector(doc) : doc;
+        }
         if (required && !result) throw new DocumentNotFoundError(this.collection, filter);
 
         return result as FetchDoc<Def, Opts, Options> | null;

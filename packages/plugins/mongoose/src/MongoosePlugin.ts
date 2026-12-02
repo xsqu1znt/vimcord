@@ -8,7 +8,7 @@ import { getStandalone, twoConnectionsError } from "./connection.js";
 import { MIGRATIONS_COLLECTION, PLUGIN_NAME } from "./constants.js";
 import { isDuplicateKeyError } from "./isDuplicateKeyError.js";
 import { MongoosePluginError } from "./MongoosePluginError.js";
-import { resetBuilders } from "./registry.js";
+import { initBuilders, resetBuilders } from "./registry.js";
 
 interface MigrationRecord {
     _id: string;
@@ -37,6 +37,11 @@ export interface MongooseOptions {
     connectOptions?: ConnectOptions;
     /** Retries after a failed initial connection, with exponential backoff. `0` fails on the first error. @default 3 */
     maxRetries?: number;
+    /**
+     * Compiles every imported schema's model once connected and waits for its collection and indexes, so a failed index build fails startup.
+     * Schemas imported later still compile on first use. @default true
+     */
+    initModels?: boolean;
 }
 
 const PLUGIN_DESCRIPTION = "Provides an opinionated wrapper over Mongoose for interacting with MongoDB.";
@@ -83,6 +88,8 @@ export class MongoosePlugin extends VimcordPlugin {
     private readonly uri: string | undefined;
     private readonly connectOptions: ConnectOptions | undefined;
     private readonly maxRetries: number;
+    /** @internal Whether `install()`, `withMongoose`, and `createTestDatabase` initialize every registered model. */
+    readonly initModels: boolean;
     private readonly migrations = new Map<string, Migration>();
     // Timings whose migrations already ran this login; uninstall clears it so the next login runs them again.
     private readonly finishedTimings = new Set<MigrationTiming>();
@@ -99,13 +106,14 @@ export class MongoosePlugin extends VimcordPlugin {
     constructor(config: MongooseOptions = {}) {
         super();
 
-        const { uri, connectOptions, maxRetries = 3 } = config;
+        const { uri, connectOptions, maxRetries = 3, initModels = true } = config;
         if (!Number.isInteger(maxRetries) || maxRetries < 0) {
             throw new MongoosePluginError(`maxRetries must be a non-negative integer, got ${maxRetries}`);
         }
         this.uri = uri;
         this.connectOptions = connectOptions;
         this.maxRetries = maxRetries;
+        this.initModels = initModels;
         this.mongoose = new mongoose.Mongoose();
         // Updates honour schema rules such as `min` and `enum`; turn off with `mongoose.set` before login or per call.
         this.mongoose.set("runValidators", true);
@@ -118,7 +126,7 @@ export class MongoosePlugin extends VimcordPlugin {
         return this.standaloneLogger;
     }
 
-    /** Connects to MongoDB, or reuses a connection that is already open, and registers the `mongodb` health probe. */
+    /** Connects to MongoDB, or reuses a connection that is already open, initializes registered models unless `initModels` is `false`, and registers the `mongodb` health probe. */
     override async install({ client, health }: VimcordPluginContext): Promise<void> {
         const standalone = getStandalone();
         if (standalone && standalone !== this) throw twoConnectionsError();
@@ -130,6 +138,7 @@ export class MongoosePlugin extends VimcordPlugin {
             await this.connect();
             this.ownsConnection = true;
         }
+        if (this.initModels) await initBuilders(this);
         health.register({
             id: "mongodb",
             label: "MongoDB",

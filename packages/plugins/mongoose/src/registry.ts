@@ -17,3 +17,8 @@ export const BUILDERS = new Set<RegisteredBuilder>();
 export function resetBuilders(): void {
     for (const builder of BUILDERS) builder.reset();
 }
+
+/** Compiles every registered builder's model on `plugin`'s connection and waits for its collection and indexes, rejecting if any fails. */
+export async function initBuilders(plugin: MongoosePlugin): Promise<void> {
+    await Promise.all([...BUILDERS].map(b => b.modelFor(plugin).init()));
+}

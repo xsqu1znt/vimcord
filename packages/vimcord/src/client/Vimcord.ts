@@ -1,4 +1,4 @@
-import type { ClientOptions, FetchGuildOptions, Guild, User, UserResolvable } from "discord.js";
+import type { ClientOptions, FetchGuildOptions, Guild, GuildMember, User, UserResolvable } from "discord.js";
 import type { GlobalCommandHooks } from "@/commands/commandHooks.js";
 import type { VimcordPlugin } from "@/plugins/Plugin.js";
 import type { PartialDeep } from "@/types/helpers.js";
@@ -9,11 +9,11 @@ import type { AppModules } from "./managers/ModuleManager.js";
 import type { VimcordStartupBannerHandle } from "./VimcordLogger.js";
 
 import EventEmitter from "node:events";
-import { Client } from "discord.js";
+import { Client, RESTJSONErrorCodes } from "discord.js";
 import { ModuleManager } from "@/client/managers/ModuleManager.js";
 import { VimcordError } from "@/errors/VimcordError.js";
 import { PluginManager } from "@/plugins/index.js";
-import { fetchGuild, fetchUser } from "@/utils/clientUtils.js";
+import { fetchGuild, fetchUser, isDiscordErrorCode } from "@/utils/clientUtils.js";
 import { endRoutedCollectors } from "@/ux/interactionRouter.js";
 import { applyUxConfig, resetUxConfig, uxConfig } from "@/ux/uxConfig.js";
 import { defaultAppGlobals, defaultStaffGlobals } from "./globals.js";
@@ -395,6 +395,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     /**
      * Returns the role IDs a user holds in the configured staff guild, sharing concurrent lookups.
      * A user missing from the guild is remembered for a short time instead of being fetched again.
+     * A transient Discord error fails closed: that call returns `[]` without remembering a miss.
      */
     async getStaffGuildRoleIds(userId: string): Promise<string[]> {
         if (!this.staff.guildId) return [];
@@ -403,18 +404,21 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         if (pending) return await pending;
 
         const lookup = (async () => {
-            const guild = await this.fetchGuild(this.staff.guildId);
-            if (!guild) return [];
-            if (!guild.members.cache.has(userId) && (this.staffRoleMisses.get(userId) ?? 0) > Date.now()) return [];
+            try {
+                const guild = await this.fetchGuild(this.staff.guildId);
+                if (!guild) return [];
+                if (!guild.members.cache.has(userId) && (this.staffRoleMisses.get(userId) ?? 0) > Date.now()) return [];
 
-            const member = await guild.members.fetch(userId).catch(() => null);
-            if (!member) {
-                this.rememberStaffRoleMiss(userId);
+                const member = await guild.members.fetch(userId);
+                this.staffRoleMisses.delete(userId);
+                return [...member.roles.cache.keys()];
+            } catch (error) {
+                // Only Discord confirming the user isn't there is worth remembering; a rate limit or outage must not hide a real member.
+                if (isDiscordErrorCode(error, RESTJSONErrorCodes.UnknownMember, RESTJSONErrorCodes.UnknownUser)) {
+                    this.rememberStaffRoleMiss(userId);
+                }
                 return [];
             }
-
-            this.staffRoleMisses.delete(userId);
-            return [...member.roles.cache.keys()];
         })();
 
         this.pendingStaffRoleLookups.set(userId, lookup);
@@ -425,10 +429,18 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         }
     }
 
-    /** Checks whether a user is configured as bot staff. */
-    async isBotStaff(userId: string): Promise<boolean> {
+    /**
+     * Checks whether a user is configured as bot staff, by `staff.users` and then by `staff.roles` in the staff guild.
+     * Passing a `GuildMember` of the staff guild reads its cached roles instead of fetching the member.
+     */
+    async isBotStaff(user: string | GuildMember): Promise<boolean> {
+        const userId = typeof user === "string" ? user : user.id;
         if (this.staff.users.includes(userId)) return true;
         if (!this.staff.roles.length) return false;
+
+        if (typeof user !== "string" && user.guild.id === this.staff.guildId) {
+            return this.staff.roles.some(roleId => user.roles.cache.has(roleId));
+        }
 
         const staffGuildRoleIds = await this.getStaffGuildRoleIds(userId);
         return this.staff.roles.some(roleId => staffGuildRoleIds.includes(roleId));

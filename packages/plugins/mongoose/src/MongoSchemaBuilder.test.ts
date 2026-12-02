@@ -899,16 +899,30 @@ describe("bounded read cache", () => {
         for (const opts of [{ populate: "key" }, { collation: { locale: "en" } }, { lean: {} }]) {
             expect(await CachedCooldowns.fetch({ key: "a" }, opts as QueryOptions)).toMatchObject({ hits: 2 });
         }
-        expect(await CachedCooldowns.fetch({ key: "a" }, { projection: { hits: 1 } })).toMatchObject({ hits: 2 });
+        expect(await CachedCooldowns.fetch({ key: "a" }, { projection: "hits" })).toMatchObject({ hits: 2 });
     });
 
-    it("takes a projection in options, bypassing the cache", async () => {
+    it("serves a simple projection from the cached document as a fresh frozen pick", async () => {
         await CachedCooldowns.create({ key: "p", hits: 3 });
         const cached = await CachedCooldowns.fetch({ key: "p" });
+        // Bypasses invalidation, so a cache hit still sees the old value.
         await CachedCooldowns.model.updateOne({ key: "p" }, { hits: 4 });
 
         const projected = await CachedCooldowns.fetch({ key: "p" }, { projection: { hits: 1, _id: 0 } });
-        expect(projected).toEqual({ hits: 4 });
+        expect(projected).toEqual({ hits: 3 });
+        expect(Object.isFrozen(projected)).toBe(true);
+        expect(await CachedCooldowns.fetch({ key: "p" }, { projection: { hits: 1, _id: 0 } })).not.toBe(projected);
+        expect(await CachedCooldowns.fetch({ key: "p" }, { projection: { key: 1 } })).toEqual({
+            _id: cached!._id,
+            key: "p"
+        });
+        expect(await CachedCooldowns.fetch({ key: "p" }, { projection: { hits: 0 } })).toEqual({
+            _id: cached!._id,
+            key: "p"
+        });
+        expect(await CachedCooldowns.fetch({ key: "p" }, { projection: { _id: 1 } })).toEqual({ _id: cached!._id });
+        expect(await CachedCooldowns.fetch({ key: "p" }, { projection: { _id: 0 } })).toEqual({ key: "p", hits: 3 });
+        expect(await CachedCooldowns.exists({ key: "p" }, { projection: { hits: 1 } })).toBe(true);
         expectTypeOf(projected).toEqualTypeOf<Readonly<Pick<InferDoc<typeof CachedCooldowns>, "hits">> | null>();
         expectTypeOf(cached).toEqualTypeOf<Readonly<InferDoc<typeof CachedCooldowns>> | null>();
         expectTypeOf(cached!).toExtend<InferDoc<typeof CachedCooldowns>>();
@@ -916,6 +930,50 @@ describe("bounded read cache", () => {
         expectTypeOf(() => cached!.hits++);
         expect(await CachedCooldowns.fetchAll({ key: "p" }, { projection: { key: 1, _id: 0 } })).toEqual([{ key: "p" }]);
         expect(await CachedCooldowns.fetch({ key: "p" })).toBe(cached);
+    });
+
+    it("loads the whole document on a projected miss, sharing one read with a concurrent full fetch", async () => {
+        await CachedCooldowns.create({ key: "m", hits: 5 });
+        const findOne = vi.spyOn(CachedCooldowns.model, "findOne");
+        const [projected, full] = await Promise.all([
+            CachedCooldowns.fetch({ key: "m" }, { projection: { hits: 1, _id: 0 } }),
+            CachedCooldowns.fetch({ key: "m" })
+        ]);
+        expect(projected).toEqual({ hits: 5 });
+        expect(full).toMatchObject({ key: "m", hits: 5 });
+        expect(await CachedCooldowns.fetch({ key: "m" })).toBe(full);
+        expect(findOne).toHaveBeenCalledOnce();
+    });
+
+    it("skips the cache for projections it cannot answer from the cached document", async () => {
+        const builder = createMongoSchema(
+            "projectionShapes",
+            { key: String, hits: Number, tags: [String], profile: { name: String } },
+            { cache: { key: "key", ttl: 60_000 } }
+        );
+        await builder.insertMany([{ key: "a", hits: 1, tags: ["x", "y"], profile: { name: "old" } }]);
+        await builder.fetch({ key: "a" });
+        await builder.model.updateOne({ key: "a" }, { hits: 2, profile: { name: "new" } });
+
+        expect(await builder.fetch({ key: "a" }, { projection: { "profile.name": 1, _id: 0 } })).toEqual({
+            profile: { name: "new" }
+        });
+        expect(await builder.fetch({ key: "a" }, { projection: { tags: { $slice: 1 }, hits: 1, _id: 0 } })).toEqual({
+            tags: ["x"],
+            hits: 2
+        });
+        expect(await builder.fetch({ key: "a" }, { projection: { hits: 1, missing: 1, _id: 0 } } as QueryOptions)).toEqual({
+            hits: 2
+        });
+
+        const secret = createMongoSchema(
+            "deselectedPaths",
+            { key: String, token: { type: String, select: false } },
+            { cache: { key: "key", ttl: 60_000 } }
+        );
+        await secret.insertMany([{ key: "a", token: "t" }]);
+        expect(await secret.fetch({ key: "a" })).not.toHaveProperty("token");
+        expect(await secret.fetch({ key: "a" }, { projection: { token: 1, _id: 0 } })).toEqual({ token: "t" });
     });
 
     it("rejects a cache key outside the definition at compile time and at construction", () => {
@@ -1106,6 +1164,53 @@ describe("bounded read cache", () => {
         const latest = await builder.fetchLatest(undefined, { required: true });
         expectTypeOf(latest).toEqualTypeOf<InferDoc<typeof builder>>();
         expect(latest.key).toBe("second");
+    });
+});
+
+describe("fetchAndDelete()", () => {
+    it("deletes and returns the first match by sort, lean and projected, or null when nothing matches", async () => {
+        await Cooldowns.insertMany([
+            { key: "a", hits: 1 },
+            { key: "b", hits: 3 },
+            { key: "c", hits: 2 }
+        ]);
+        const deleted = await Cooldowns.fetchAndDelete(
+            { hits: { $gte: 2 } },
+            { sort: { hits: -1 }, projection: { key: 1, _id: 0 } }
+        );
+        expect(deleted).toEqual({ key: "b" });
+        expect(deleted).not.toBeInstanceOf(Document);
+        expectTypeOf(deleted).toEqualTypeOf<Pick<InferDoc<typeof Cooldowns>, "key"> | null>();
+        expect(await Cooldowns.count({})).toBe(2);
+        expect(await Cooldowns.fetchAndDelete({ key: "missing" })).toBeNull();
+    });
+
+    it("joins the active transaction, so an abort restores the document", async () => {
+        await Cooldowns.create({ key: "t" });
+        await expect(
+            useTransaction(async () => {
+                expect(await Cooldowns.fetchAndDelete({ key: "t" })).toMatchObject({ key: "t" });
+                throw new Error("rolled back");
+            })
+        ).rejects.toThrow("rolled back");
+        expect(await Cooldowns.fetch({ key: "t" })).toMatchObject({ key: "t" });
+    });
+
+    it("clears only the deleted document's cache key when the filter is not pinned to one", async () => {
+        await CachedCooldowns.insertMany([
+            { key: "a", hits: 1 },
+            { key: "b", hits: 2 }
+        ]);
+        const a = await CachedCooldowns.fetch({ key: "a" });
+        await CachedCooldowns.fetch({ key: "b" });
+
+        expect(await CachedCooldowns.fetchAndDelete({ hits: 2 })).toMatchObject({ key: "b" });
+        expect(await CachedCooldowns.fetch({ key: "b" })).toBeNull();
+        expect(await CachedCooldowns.fetch({ key: "a" })).toBe(a);
+
+        // A projection that drops the cache key leaves nothing to name it by, so everything clears.
+        await CachedCooldowns.fetchAndDelete({ hits: 1 }, { projection: { hits: 1 } });
+        expect(await CachedCooldowns.fetch({ key: "a" })).toBeNull();
     });
 });
 
