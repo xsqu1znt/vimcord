@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Vimcord } from "@/client/Vimcord.js";
+import { SlashCommandModule } from "@/modules/commands/SlashCommandModule.js";
 import { VimcordCLI } from "./VimcordCLI.js";
 
-afterEach(() => vi.restoreAllMocks());
+let client: Vimcord | undefined;
+
+afterEach(async () => {
+    await client?.destroy();
+    client = undefined;
+    vi.restoreAllMocks();
+});
 
 describe("custom CLI commands", () => {
     it("runs custom commands and aliases with parsed arguments and flags", async () => {
@@ -70,5 +78,61 @@ describe("custom CLI commands", () => {
         const command = { name, description: "Reloads config.", execute() {} };
         expect(() => cli.addCommand(command)).toThrow(/Invalid CLI command/);
         expect(() => cli.addCommand({ ...command, name: "valid", aliases: [name] })).toThrow(/Invalid CLI command/);
+    });
+});
+
+describe("built-in CLI commands", () => {
+    it("formats /version fields with a single v prefix", async () => {
+        client = new Vimcord({ intents: [], banner: false, name: "Bot", version: "2.3.4" });
+        const cli = new VimcordCLI();
+        vi.spyOn(cli, "getClient").mockReturnValue(client);
+        vi.spyOn(cli.logger, "header").mockImplementation(() => {});
+        const fields = vi.spyOn(cli.logger, "fields").mockImplementation(() => {});
+
+        await cli.execute("/version");
+
+        const rows = fields.mock.calls[0]?.[0] as [string, string][];
+        expect(rows.find(([label]) => label === "App version")?.[1]).toBe("v2.3.4");
+        expect(rows.find(([label]) => label === "Vimcord")?.[1]).toMatch(/^v\d/);
+    });
+
+    it("counts only active commands in /register and allows unfiltered global pruning", async () => {
+        client = new Vimcord({ intents: [], banner: false, devMode: false });
+        client.modules.commands.slash.register(
+            new SlashCommandModule({
+                builder: b => b.setName("prod").setDescription("Prod"),
+                environment: "production",
+                execute() {}
+            }),
+            new SlashCommandModule({
+                builder: b => b.setName("devonly").setDescription("Dev"),
+                environment: "development",
+                execute() {}
+            }),
+            new SlashCommandModule({
+                builder: b => b.setName("off").setDescription("Off"),
+                enabled: false,
+                execute() {}
+            })
+        );
+        const cli = new VimcordCLI();
+        vi.spyOn(cli, "getClient").mockReturnValue(client);
+        const push = vi.spyOn(client.modules.commands, "push").mockResolvedValue(true);
+        const succeed = vi.fn();
+        vi.spyOn(cli.logger, "commandLoader").mockReturnValue({
+            update: vi.fn(),
+            stop: vi.fn(),
+            succeed,
+            fail: vi.fn()
+        });
+
+        await cli.execute("/register global");
+        expect(push).toHaveBeenCalledOnce();
+        expect(succeed).toHaveBeenCalledWith("Registered 1 global application command");
+
+        client.modules.commands.slash.clear();
+        await cli.execute("/register global");
+        expect(push).toHaveBeenCalledTimes(2);
+        expect(succeed).toHaveBeenLastCalledWith("Registered 0 global application commands");
     });
 });

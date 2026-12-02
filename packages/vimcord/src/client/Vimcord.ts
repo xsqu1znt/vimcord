@@ -107,7 +107,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         super(clientOptions);
 
         this.globals = {
-            app: mergeDeep(defaultAppGlobals(), {
+            app: mergeDeep(defaultAppGlobals(version), {
                 name,
                 version,
                 devMode,

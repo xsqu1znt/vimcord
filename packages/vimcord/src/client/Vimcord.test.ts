@@ -221,6 +221,12 @@ describe("Vimcord.login startup", () => {
         expect(client.$name).toBe("Bot");
         expect(client.globals.staff.users).toEqual(["1"]);
     });
+
+    it("falls back to version 1.0.0 when package.json is absent from cwd", () => {
+        vi.spyOn(process, "cwd").mockReturnValue("/nonexistent-vimcord-dir");
+        const client = createClient();
+        expect(client.$version).toBe("1.0.0");
+    });
 });
 
 describe("Vimcord command sync", () => {

@@ -64,8 +64,8 @@ export function createGeneralCLICommands(): CLICommand[] {
                 else {
                     logger.fields([
                         ["Application", data.application ?? "No client attached"],
-                        ["App version", data.applicationVersion ? `v${data.applicationVersion}` : "—"],
-                        ["Vimcord", `v${data.vimcordVersion}`],
+                        ["App version", data.applicationVersion ?? "—"],
+                        ["Vimcord", data.vimcordVersion],
                         ["Node", data.node]
                     ]);
                 }

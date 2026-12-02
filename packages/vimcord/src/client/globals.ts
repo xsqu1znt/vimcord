@@ -65,9 +65,13 @@ export type StaffOptions = {
       }
 );
 
-export const defaultAppGlobals = (): AppGlobals => {
-    const packageJson = getPackageJson();
-    const version = typeof packageJson.version === "string" ? packageJson.version : "1.0.0";
+export const defaultAppGlobals = (explicitVersion?: string): AppGlobals => {
+    const version =
+        explicitVersion ??
+        (() => {
+            const packageJson = getPackageJson();
+            return typeof packageJson.version === "string" ? packageJson.version : "1.0.0";
+        })();
     return {
         name: "Discord Bot",
         version,

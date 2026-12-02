@@ -2,6 +2,7 @@ import type { CommandFilter } from "@/client/managers/BaseCommandManager.js";
 import type { Vimcord } from "@/client/Vimcord.js";
 import type { CLICommand, CLICommandContext } from "../types.js";
 
+import { matchesEnvironment } from "@/abstracts/AbstractModule.js";
 import { getCLIFlagValues, hasCLIFlag } from "../parser.js";
 import { requireCLIClient, resolveCLIGuild } from "./helpers.js";
 
@@ -69,10 +70,17 @@ function createRegisterCommand(): CLICommand {
             const filter = readCommandFilter(context);
             const manager = client.modules.commands;
 
+            const isFiltered = Boolean(filter.names?.length || filter.category || filter.tag);
+            const isActive = (command: { enabled: boolean; environment: "development" | "production" | "both" }): boolean =>
+                command.enabled && matchesEnvironment(command.environment, client.$devMode);
+
             if (scope === "global") {
                 if (context.args.length > 1) throw new Error("Global registration does not accept guild targets");
-                const commandCount = manager.getAllAppCommands(filter).filter(command => command.registration.global).length;
-                if (!commandCount) throw new Error("No matching globally enabled application commands are loaded");
+                const commandCount = manager
+                    .getAllAppCommands(filter)
+                    .filter(command => command.registration.global && isActive(command)).length;
+                if (!commandCount && isFiltered)
+                    throw new Error("No matching globally enabled application commands are loaded");
 
                 const loader = context.logger.commandLoader("Registering global application commands", client);
                 try {
@@ -89,7 +97,7 @@ function createRegisterCommand(): CLICommand {
             }
 
             const guildIds = await resolveGuildIds(client, context.args.slice(1));
-            const commandCount = manager.getAllAppCommands(filter).length;
+            const commandCount = manager.getAllAppCommands(filter).filter(isActive).length;
             if (!commandCount) throw new Error("No matching application commands are loaded");
 
             const loader = context.logger.commandLoader(
