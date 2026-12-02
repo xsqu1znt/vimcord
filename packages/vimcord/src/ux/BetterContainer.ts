@@ -47,15 +47,24 @@ export interface BetterContainerMediaItem {
     description?: string;
 }
 
-/** Section text and its button or thumbnail accessory. */
-export interface BetterContainerSectionOptions {
+/** Section text and its required button or thumbnail accessory. */
+export type BetterContainerSectionOptions = {
     /** Text content or lines for the section body. */
     text?: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[];
-    /** Button accessory as a builder or data object. */
-    button?: ButtonBuilder | Partial<ButtonComponentData>;
-    /** Thumbnail accessory, as a URL or thumbnail data. */
-    thumbnail?: string | Partial<APIThumbnailComponent>;
-}
+} & (
+    | {
+          /** Button accessory as a builder or data object. */
+          button: ButtonBuilder | Partial<ButtonComponentData>;
+          /** Not accepted when a button accessory is configured. */
+          thumbnail?: never;
+      }
+    | {
+          /** Thumbnail accessory, as a URL or thumbnail data. */
+          thumbnail: string | Partial<APIThumbnailComponent>;
+          /** Not accepted when a thumbnail accessory is configured. */
+          button?: never;
+      }
+);
 
 /** Separator visibility and vertical spacing. */
 export interface BetterContainerSeparatorOptions {

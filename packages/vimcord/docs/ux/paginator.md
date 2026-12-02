@@ -16,6 +16,7 @@ await paginator.send(interaction);
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `pages` | Initial pages in a chapter labeled Default | `[]` |
+| `chapters` | Initial chapters added in select menu order | `[]` |
 | `nav` | `"short"` for back/next, `"long"` adds first/last | `"short"` |
 | `jump` | Adds a page-jump modal | `false` |
 | `idle` | End after this long without an accepted click | Global `defaultIdle` (`60_000`) |

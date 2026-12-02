@@ -261,7 +261,7 @@ export class BetterEmbed {
      * Appends fields to the embed.
      * @param fields Fields to append
      */
-    addFields(fields: APIEmbedField[]): this {
+    addFields(...fields: (APIEmbedField | null | undefined)[]): this {
         this.data.fields = [...this.data.fields, ...fields];
         return this;
     }
@@ -270,7 +270,7 @@ export class BetterEmbed {
      * Replaces all embed fields.
      * @param fields Fields to set
      */
-    setFields(fields: APIEmbedField[]): this {
+    setFields(...fields: (APIEmbedField | null | undefined)[]): this {
         this.data.fields = fields;
         return this;
     }

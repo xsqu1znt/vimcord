@@ -27,4 +27,5 @@
 | Collect typed form values | [BetterModal](ux/modal.md) |
 | Send through different Discord targets | [dynaSend](ux/dyna-send.md) |
 | Own an external service connection | [VimcordPlugin](plugins.md) |
-| Add MongoDB | [Mongoose plugin](https://www.npmjs.com/package/@vimcord/plugin-mongoose) |
+| Load `.env` files | `@vimcord/plugin-dotenv` (`node_modules/@vimcord/plugin-dotenv/README.md`) |
+| Add MongoDB | `@vimcord/plugin-mongoose` (`node_modules/@vimcord/plugin-mongoose/docs/mongoose.md`, [npm](https://www.npmjs.com/package/@vimcord/plugin-mongoose)) |

@@ -19,13 +19,13 @@ describe("BetterEmbed zero values", () => {
 describe("BetterEmbed field limit", () => {
     it("throws instead of silently truncating past 25 fields", () => {
         const fields = Array.from({ length: 26 }, (_, i) => ({ name: `f${i}`, value: "v" }));
-        const embed = new BetterEmbed().setFields(fields);
+        const embed = new BetterEmbed().setFields(...fields);
         expect(() => embed.toJSON()).toThrow(/25 fields/);
     });
 
     it("accepts exactly 25 fields", () => {
         const fields = Array.from({ length: 25 }, (_, i) => ({ name: `f${i}`, value: "v" }));
-        const embed = new BetterEmbed().setFields(fields);
+        const embed = new BetterEmbed().setFields(...fields);
         expect(embed.toJSON().fields).toHaveLength(25);
     });
 });

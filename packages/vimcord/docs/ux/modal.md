@@ -39,7 +39,7 @@ if (result) {
 
 Inputs accept their Discord.js component data plus `label`, optional `description`, and camelCase `customId`, including inputs backed by raw API component shapes. Empty selections return empty collections or arrays. A radio group with no selection returns null. Discord allows at most five top-level modal components; duplicate input IDs throw.
 
-`setTitle()` changes the title; `clone()` copies the modal and its typed readers; `toJSON()` returns Discord API data. Keep builder calls chained or assign their returned builder so TypeScript retains the new field keys.
+`setTitle()` changes the title; `clone(options?)` copies the modal and its typed readers with a fresh `customId` by default (pass `{ customId?, title? }` to override); `toJSON()` returns Discord API data. Keep builder calls chained or assign their returned builder so TypeScript retains the new field keys.
 
 ## Submission
 

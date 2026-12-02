@@ -16,7 +16,7 @@ import type {
     TextInputComponentData,
     UserSelectMenuComponentData
 } from "discord.js";
-import type { RequiredDynaSendOptions } from "./dynaSend.js";
+import type { MessageReturningSendOptions, RequiredDynaSendOptions, TriggeredMessage } from "./dynaSend.js";
 
 import {
     ChannelSelectMenuBuilder,
@@ -28,7 +28,6 @@ import {
     FileUploadBuilder,
     LabelBuilder,
     MentionableSelectMenuBuilder,
-    Message,
     ModalBuilder,
     ModalSubmitInteraction,
     RadioGroupBuilder,
@@ -105,9 +104,12 @@ export interface BetterModalSubmitResult<Fields extends object = Record<never, n
     /** Submitted values, keyed by `customId`. Selects with nothing selected read as empty, not null. */
     fields: Fields;
     /** Replies to the modal submission. */
-    reply: (options: RequiredDynaSendOptions) => Promise<Message | null>;
+    reply: {
+        (options: RequiredDynaSendOptions & MessageReturningSendOptions): Promise<TriggeredMessage>;
+        (options: RequiredDynaSendOptions): Promise<TriggeredMessage | null>;
+    };
     /** Sends a follow-up to the modal submission. */
-    followUp: (options: RequiredDynaSendOptions) => Promise<Message>;
+    followUp: (options: RequiredDynaSendOptions) => Promise<TriggeredMessage>;
 }
 
 type AddMethod =
@@ -187,9 +189,9 @@ export class BetterModal<Fields extends object = Record<never, never>> {
         return this.modal;
     }
 
-    /** Copies this builder and its current input definitions. */
-    clone(): BetterModal<Fields> {
-        const clone = new BetterModal({ customId: this.customId, title: this.modal.data.title });
+    /** Copies this builder and its current input definitions with a fresh `customId` by default so concurrent users do not collide. */
+    clone(options: BetterModalOptions = {}): BetterModal<Fields> {
+        const clone = new BetterModal({ customId: options.customId, title: options.title ?? this.modal.data.title });
         for (const { method, data } of this.added) (clone[method] as (data: unknown) => unknown)(data);
         return clone as unknown as BetterModal<Fields>;
     }
@@ -344,10 +346,7 @@ export class BetterModal<Fields extends object = Record<never, never>> {
      * @param interaction The command interaction to show the modal with.
      * @param options Response acknowledgement settings passed to Discord.js.
      */
-    async show(
-        interaction: ModalShowableInteraction | null | undefined,
-        options?: Required<ShowModalOptions>
-    ): Promise<void> {
+    async show(interaction: ModalShowableInteraction | null | undefined, options?: ShowModalOptions): Promise<void> {
         if (!interaction) throw new Error("[BetterModal] Interaction is null or undefined");
         const modal = this.build();
         await interaction.showModal(modal, options);
@@ -396,8 +395,9 @@ export class BetterModal<Fields extends object = Record<never, never>> {
         return {
             interaction: modalSubmit,
             fields: fields as Fields,
-            reply: async options => dynaSend(modalSubmit, options),
-            followUp: async options => dynaSend(modalSubmit, { ...options, method: "followUp" })
+            reply: ((sendOptions: RequiredDynaSendOptions) =>
+                dynaSend(modalSubmit, sendOptions)) as BetterModalSubmitResult<Fields>["reply"],
+            followUp: sendOptions => dynaSend(modalSubmit, { ...sendOptions, method: "followUp" })
         };
     }
 }

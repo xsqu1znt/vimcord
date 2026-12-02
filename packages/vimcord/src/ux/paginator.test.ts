@@ -460,6 +460,45 @@ describe("Paginator collection and navigation", () => {
         expect(getRowIds(components.components).flat()).toContain("paginator:next");
     });
 
+    it("supports declarative chapters in options and updates static object pages and jump modals in one update()", async () => {
+        const paginator = new Paginator({
+            jump: true,
+            timeout: 1000,
+            chapters: [
+                {
+                    label: "Main",
+                    pages: [
+                        { content: "Page 0", embeds: [{ title: "E0" }] },
+                        { content: "Page 1", embeds: [{ title: "E1" }] },
+                        [{ title: "Embed array page" }]
+                    ]
+                }
+            ]
+        });
+        const { collector } = await sendPaginator(paginator);
+
+        const next = createInteraction("paginator:next");
+        collector.emit("collect", next);
+        await settle();
+        expect(next.update).toHaveBeenCalledOnce();
+        expect(next.deferUpdate).not.toHaveBeenCalled();
+
+        const modalSubmit = {
+            ...createInteraction("modal"),
+            isFromMessage: () => true
+        };
+        vi.spyOn(BetterModal.prototype, "showAndAwait").mockResolvedValue({
+            interaction: modalSubmit as never,
+            fields: { "paginator:jump:page": "3" },
+            reply: vi.fn(),
+            followUp: vi.fn()
+        } as never);
+        collector.emit("collect", createInteraction("paginator:jump"));
+        await settle();
+        expect(modalSubmit.update).toHaveBeenCalledOnce();
+        expect(modalSubmit.deferUpdate).not.toHaveBeenCalled();
+    });
+
     it("forces withResponse for fresh interaction sends", async () => {
         const paginator = new Paginator({ pages: ["Only"], timeout: 1000 });
         await sendPaginator(paginator);

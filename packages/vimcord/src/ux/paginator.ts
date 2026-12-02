@@ -171,6 +171,8 @@ export interface PaginatorBaseOptions {
     nav?: PaginatorNav;
     /** Initial pages added as the Default chapter. @default [] */
     pages?: PageResolvable[];
+    /** Initial chapters added in select menu order. @default [] */
+    chapters?: PaginatorChapterInput[];
     /** Cleanup action or final payload applied after pending navigation finishes. @default UX config's paginator.onResolve */
     onResolve?: OnResolve<PaginatorResolveContext>;
     /** Adds a page-jump button and modal. @default false */
@@ -215,7 +217,7 @@ interface PaginatorState {
     active: boolean;
 }
 
-interface ResolvedPaginatorOptions extends Required<Omit<PaginatorBaseOptions, "onLoading">> {
+interface ResolvedPaginatorOptions extends Required<Omit<PaginatorBaseOptions, "onLoading" | "chapters">> {
     timeout: number | null;
     idle: number | null;
     onLoading?: PaginatorLoadingHook;
@@ -280,6 +282,35 @@ function getNavButtonIds(nav: PaginatorNav, jump: boolean): NavButtonId[] {
     return ids;
 }
 
+function isStaticPlainObject(value: unknown): boolean {
+    if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+    for (const key of Object.keys(value)) {
+        const desc = Object.getOwnPropertyDescriptor(value, key);
+        if (!desc || !("value" in desc)) return false;
+        if (key === "files" && Array.isArray(desc.value) && desc.value.length) return false;
+    }
+    return true;
+}
+
+function isStaticEmbed(value: unknown): boolean {
+    return value instanceof EmbedBuilder || value instanceof BetterEmbed || isStaticPlainObject(value);
+}
+
+function isStaticPage(page: PageResolvable | undefined): boolean {
+    if (!page || page instanceof AttachmentBuilder) return false;
+    if (
+        typeof page === "string" ||
+        page instanceof EmbedBuilder ||
+        page instanceof BetterEmbed ||
+        page instanceof ContainerBuilder ||
+        page instanceof BetterContainer
+    ) {
+        return true;
+    }
+    if (Array.isArray(page)) return page.every(isStaticEmbed);
+    return isStaticPlainObject(page);
+}
+
 function isPageObject(page: PageResolvable): page is OrdinaryPaginatorPage | ComponentsV2PaginatorPage {
     return (
         Boolean(page) &&
@@ -305,14 +336,22 @@ function hasResponded(interaction: PaginatorResponseInteraction): boolean {
     return interaction.replied || interaction.deferred;
 }
 
+function canUpdateInteraction(interaction: PaginatorResponseInteraction): boolean {
+    if (interaction.isMessageComponent()) return true;
+    return typeof interaction.isFromMessage === "function" && interaction.isFromMessage();
+}
+
 function isNavigationInteraction(customId: string): boolean {
     return customId !== NAV_CUSTOM_IDS.jump && Object.values(NAV_CUSTOM_IDS).some(id => id === customId);
 }
 
 /** Sends chapter-based pages with navigation and participant checks. */
 export class Paginator {
+    private _chapters: PaginatorChapter[] = [];
     /** Registered chapters in select menu order. */
-    chapters: PaginatorChapter[] = [];
+    get chapters(): readonly PaginatorChapter[] {
+        return this._chapters;
+    }
     private readonly options: ResolvedPaginatorOptions;
     private readonly extraButtons: ExtraButton[] = [];
     private readonly listeners: { [K in keyof PaginationEventMap]: PaginatorListener<K>[] } = {
@@ -384,6 +423,9 @@ export class Paginator {
             onLoading: options.onLoading
         };
         if (this.options.pages.length) this.addChapter({ label: "Default", pages: this.options.pages });
+        if (options.chapters?.length) {
+            for (const chapter of options.chapters) this.addChapter(chapter);
+        }
     }
 
     private getChapter(index = this.state.index.chapter): PaginatorChapter {
@@ -461,19 +503,12 @@ export class Paginator {
         return source.kind === "pageLoader" || (source.kind === "chapterLoader" && source.pages === null);
     }
 
-    // Built-in prepared pages need no user code or upload before their update can acknowledge the click.
+    // Static pages without getters or file uploads need no user code or upload prep before acknowledging the click.
     private canUpdateImmediately(index: PageIndex): boolean {
         if (this.state.sendOptions?.files?.length) return false;
         const source = this.getChapter(index.chapter).source;
         if (source.kind === "pageLoader" || !source.pages) return false;
-        const page = source.pages[index.nested];
-        return (
-            typeof page === "string" ||
-            page instanceof EmbedBuilder ||
-            page instanceof BetterEmbed ||
-            page instanceof ContainerBuilder ||
-            page instanceof BetterContainer
-        );
+        return isStaticPage(source.pages[index.nested]);
     }
 
     private async resolveDestination(chapterIndex: number, nestedIndex: number): Promise<PageIndex> {
@@ -584,8 +619,11 @@ export class Paginator {
                           MessageFlags.SuppressNotifications
                       ).bitfield
         };
-        if (interaction && !hasResponded(interaction) && interaction.isMessageComponent()) {
-            const response = await interaction.update({ ...editOptions, withResponse: true });
+        if (interaction && !hasResponded(interaction) && canUpdateInteraction(interaction)) {
+            const response = await (interaction as MessageComponentInteraction).update({
+                ...editOptions,
+                withResponse: true
+            });
             this.state.message = response.resource?.message ?? message;
             return this.state.message;
         }
@@ -652,7 +690,7 @@ export class Paginator {
             !hasResponded(interaction) &&
             (!this.state.active ||
                 this.navigationBusy ||
-                !interaction.isMessageComponent() ||
+                !canUpdateInteraction(interaction) ||
                 !this.canUpdateImmediately(requested))
         ) {
             await interaction.deferUpdate().catch(() => {});
@@ -877,18 +915,18 @@ export class Paginator {
     }
 
     private addChapterSource(source: ChapterSource, data: ChapterData): this {
-        if (this.chapters.length >= 25) throw new Error("[Paginator] Chapter select menus can only contain 25 chapters");
+        if (this._chapters.length >= 25) throw new Error("[Paginator] Chapter select menus can only contain 25 chapters");
         const id = data.value ?? `paginator:chapter:${this.nextChapterId++}`;
-        if (this.chapters.some(c => c.id === id)) throw new Error(`[Paginator] Chapter ID '${id}' is already in use`);
+        if (this._chapters.some(c => c.id === id)) throw new Error(`[Paginator] Chapter ID '${id}' is already in use`);
         const { value: _value, ...option } = data;
-        this.chapters.push({ id, source, option });
+        this._chapters.push({ id, source, option });
         return this;
     }
 
     /** Removes chapters and resets the current page within the remaining chapters. */
     spliceChapters(index: number, deleteCount: number): this {
-        this.chapters.splice(index, deleteCount);
-        this.state.index.chapter = wrapIndex(this.state.index.chapter, this.chapters.length - 1);
+        this._chapters.splice(index, deleteCount);
+        this.state.index.chapter = wrapIndex(this.state.index.chapter, this._chapters.length - 1);
         this.state.index.nested = 0;
         return this;
     }
@@ -918,7 +956,7 @@ export class Paginator {
             const chapter = found < 0 ? 0 : found;
             const nested = found < 0 ? 0 : Math.min(this.state.index.nested, chapters[chapter]!.pages.length - 1);
             const index = { chapter, nested };
-            this.chapters = replacement;
+            this._chapters = replacement;
             const { page } = await this.loadPage(index);
             if (this.state.message) await this.editPage(page, index);
             this.state.index = index;

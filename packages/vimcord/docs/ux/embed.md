@@ -29,7 +29,7 @@ await embed.send(interaction, { withResponse: true });
 
 String description lines join with newlines. False, zero, null, and undefined are skipped; empty strings preserve blank lines. Text is literal. Pass real icon URLs and construct dynamic text with JavaScript.
 
-Setters mirror data fields: `setAuthor`, `setTitle`, `setDescription`, `setThumbnail`, `setImage`, `setFooter`, `setColor`, and `setTimestamp`. `addFields`, `setFields`, and `spliceFields` edit fields. More than 25 fields throws during serialization. A random color pool and timestamp true resolve once per serialization. `clone(overrides?)` produces an independent embed; `send(target, options?, overrides?)` can override a clone for one send.
+Setters mirror data fields: `setAuthor`, `setTitle`, `setDescription`, `setThumbnail`, `setImage`, `setFooter`, `setColor`, and `setTimestamp`. `addFields(...fields)`, `setFields(...fields)`, and `spliceFields(index, deleteCount, ...fields)` edit fields (null/undefined entries are ignored). More than 25 fields throws during serialization. A random color pool and timestamp true resolve once per serialization. `clone(overrides?)` produces an independent embed; `send(target, options?, overrides?)` can override a clone for one send.
 
 ## Global colors
 

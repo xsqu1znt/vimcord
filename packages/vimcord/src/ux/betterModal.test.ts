@@ -151,7 +151,7 @@ describe("BetterModal submission results", () => {
         expect(logs).toEqual(new Collection());
     });
 
-    it("keeps inputs and readers on a clone", async () => {
+    it("keeps inputs and readers on a clone with a fresh customId by default", async () => {
         const submit = {
             ...createSubmitInteraction(),
             fields: { getTextInputValue: () => "value" } as unknown as ModalSubmitFields
@@ -160,7 +160,11 @@ describe("BetterModal submission results", () => {
             .addTextInput({ customId: "a", label: "A" })
             .addTextDisplay({ content: "Note" });
         const clone = modal.clone();
-        expect(clone.toJSON()).toEqual(modal.toJSON());
+        expect(clone.customId).not.toBe(modal.customId);
+        expect(clone.toJSON()).toEqual({ ...modal.toJSON(), custom_id: clone.customId });
+        const overridden = modal.clone({ customId: "custom", title: "Override" });
+        expect(overridden.customId).toBe("custom");
+        expect(overridden.toJSON().title).toBe("Override");
         const result = await clone.awaitSubmit(createSource(submit) as never);
         expect(result?.fields.a).toBe("value");
     });

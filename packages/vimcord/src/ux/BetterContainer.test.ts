@@ -106,6 +106,13 @@ describe("BetterContainer sections", () => {
             custom_id: "d",
             style: ButtonStyle.Secondary
         });
+        // @ts-expect-error A section requires a button or thumbnail accessory.
+        const missing = () => new BetterContainer().addSection({ text: "x" });
+        const both = () =>
+            // @ts-expect-error A section cannot specify both button and thumbnail.
+            new BetterContainer().addSection({ text: "x", button: button("b"), thumbnail: "https://a.test/i.png" });
+        expect(missing).toBeTypeOf("function");
+        expect(both).toBeTypeOf("function");
     });
 });
 

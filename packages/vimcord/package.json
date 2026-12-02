@@ -1,7 +1,7 @@
 {
     "name": "vimcord",
     "version": "4.5.1",
-    "description": "A powerful and opinionated Discord.js wrapper.",
+    "description": "An opinionated Discord.js framework for typed modules, command routing, and message UX.",
     "author": "xsqu1znt",
     "license": "MIT",
     "repository": {
