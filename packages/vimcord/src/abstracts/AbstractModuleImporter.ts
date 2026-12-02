@@ -23,25 +23,33 @@ export abstract class AbstractModuleImporter<T extends ImportableModule, K exten
 
     constructor(readonly client: Vimcord) {}
 
-    abstract clear(): void;
+    clear(): void {
+        this.modules.clear();
+        this.reindex();
+    }
 
-    abstract get(id: string): T | undefined;
-    abstract getAll(): T[];
+    get(id: string): T | undefined {
+        return this.modules.get(id);
+    }
 
-    protected getIndex(index: K, key: string, isArray?: false): T;
+    getAll(): T[] {
+        return Array.from(this.modules.values());
+    }
+
+    protected getIndex(index: K, key: string, isArray?: false): T | undefined;
     protected getIndex(index: K, key: string, isArray: true): T[];
-    protected getIndex(index: K, key: string, isArray?: boolean): T | T[] {
+    protected getIndex(index: K, key: string, isArray?: boolean): T | T[] | undefined {
         const idx = this.indexes.get(index);
         if (!idx) {
             throw new Error(`Module index '${index}' does not exist; make sure it's implemented`);
         }
-        if (isArray && !idx?.isArray) {
-            throw new Error(`Module index '${index}' is not an array; use getByIndex(index, key, false)`);
+        if (isArray && !idx.isArray) {
+            throw new Error(`Module index '${index}' is not an array; use getIndex(index, key, false)`);
         }
-        if (!isArray && idx?.isArray) {
-            throw new Error(`Module index '${index}' is an array; use getByIndex(index, key, true)`);
+        if (!isArray && idx.isArray) {
+            throw new Error(`Module index '${index}' is an array; use getIndex(index, key, true)`);
         }
-        return isArray ? ((idx?.map.get(key) ?? []) as T[]) : (idx?.map.get(key) as T);
+        return isArray ? ((idx.map.get(key) ?? []) as T[]) : (idx.map.get(key) as T | undefined);
     }
 
     protected reindex(): void {

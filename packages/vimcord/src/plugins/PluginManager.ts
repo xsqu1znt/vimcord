@@ -6,6 +6,7 @@ import { PluginError } from "@/errors/PluginError.js";
 
 export class PluginManager {
     private plugins: Map<string, VimcordPlugin> = new Map();
+    private readonly loadOrder: readonly VimcordPlugin[];
     /** Manager-owned installation state. Plugins never expose or mutate this themselves. */
     private readonly installedNames = new Set<string>();
     private readonly healthProbes = new Map<string, Map<string, HealthProbe>>();
@@ -20,7 +21,7 @@ export class PluginManager {
         }
 
         // Surface missing dependencies and cycles when the client is created, not at login.
-        this.resolveLoadOrder();
+        this.loadOrder = this.resolveLoadOrder();
     }
 
     /**
@@ -29,7 +30,7 @@ export class PluginManager {
      */
     async load(): Promise<void> {
         let installedCount = 0;
-        for (const plugin of this.resolveLoadOrder()) {
+        for (const plugin of this.loadOrder) {
             if (this.installedNames.has(plugin.name)) continue;
 
             const context = this.createPluginContext(plugin.name);
@@ -65,7 +66,7 @@ export class PluginManager {
      * @internal `login()` calls this after `load()`.
      */
     async runInstalledStep(): Promise<void> {
-        for (const plugin of this.resolveLoadOrder()) {
+        for (const plugin of this.loadOrder) {
             await plugin.onPluginsInstalled?.(this.createPluginContext(plugin.name));
         }
     }
@@ -73,7 +74,7 @@ export class PluginManager {
     /** Uninstalls every installed plugin in reverse dependency order. They stay registered, so a failed login can retry. */
     async unload(): Promise<void> {
         const errors: unknown[] = [];
-        for (const plugin of this.resolveLoadOrder().reverse()) {
+        for (const plugin of [...this.loadOrder].reverse()) {
             if (!this.installedNames.has(plugin.name)) continue;
             try {
                 await plugin.uninstall?.();

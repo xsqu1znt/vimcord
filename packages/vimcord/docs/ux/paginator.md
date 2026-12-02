@@ -116,14 +116,14 @@ const client = new Vimcord({ intents, ux: { paginator: { messages: {
 
 | Global setting | Default |
 | --- | --- |
-| `paginator.notAParticipantMessage` | `"You are not allowed to use this."` |
+| `paginator.notAParticipantMessage` | Inherits `collector.notAParticipantMessage` |
 | `paginator.messages.loadFailed` | `null` |
 | `paginator.messages.expired` | `null` |
 | `paginator.messages.chapterChanged` | `null` |
 | `paginator.jumpModal.title` | `"Jump to Page"` |
 | `paginator.jumpModal.label`, `.placeholder` | `"Page number"` |
 | `paginator.jumpModal.description`, `.invalidPageMessage` | `"Enter a page number between 1 and $MAX_PAGE."` |
-| `paginator.jumpModal.timeout` | `60_000` |
+| `paginator.jumpModal.timeout` | Inherits `modal.timeout` |
 | `paginator.buttons` | Labels `<<`, `<`, `Jump`, `>`, `>>` |
 
 Null status messages silently acknowledge when necessary; strings send ephemeral responses. Jump text supports `$CURRENT_PAGE` and `$MAX_PAGE`. Global button entries accept `label` and `emoji`; emojis may be Unicode strings or `{ name, id?, animated? }`.

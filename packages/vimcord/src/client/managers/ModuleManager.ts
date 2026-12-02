@@ -117,16 +117,16 @@ export class ModuleManager {
      * @internal `login()` calls this; configure modules through the `modules` client option.
      */
     async load(modules: AppModules): Promise<void> {
+        const entries = [
+            ["slashCommands", SlashCommandModule, this.commands.slash],
+            ["prefixCommands", PrefixCommandModule, this.commands.prefix],
+            ["messageContextCommands", MessageContextCommandModule, this.commands.context.message],
+            ["userContextCommands", UserContextCommandModule, this.commands.context.user],
+            ["events", EventModule, this.events]
+        ] as const;
+
         if (typeof modules === "string") {
             const { root, files } = walkModuleDir(modules);
-            const entries = [
-                ["slashCommands", SlashCommandModule, this.commands.slash],
-                ["prefixCommands", PrefixCommandModule, this.commands.prefix],
-                ["messageContextCommands", MessageContextCommandModule, this.commands.context.message],
-                ["userContextCommands", UserContextCommandModule, this.commands.context.user],
-                ["events", EventModule, this.events]
-            ] as const;
-
             const imported = await Promise.all(
                 entries.map(async ([key, moduleClass, manager]) => {
                     const matched = files.filter(file => isTSOrJS(file, CONVENTIONAL_SUFFIXES[key]));
@@ -140,23 +140,11 @@ export class ModuleManager {
             return;
         }
 
-        await Promise.all([
-            this.loadEntry("slashCommands", SlashCommandModule, this.commands.slash, modules.slashCommands),
-            this.loadEntry("prefixCommands", PrefixCommandModule, this.commands.prefix, modules.prefixCommands),
-            this.loadEntry(
-                "messageContextCommands",
-                MessageContextCommandModule,
-                this.commands.context.message,
-                modules.messageContextCommands
-            ),
-            this.loadEntry(
-                "userContextCommands",
-                UserContextCommandModule,
-                this.commands.context.user,
-                modules.userContextCommands
-            ),
-            this.loadEntry("events", EventModule, this.events, modules.events)
-        ]);
+        await Promise.all(
+            entries.map(([key, moduleClass, manager]) =>
+                this.loadEntry(key, moduleClass as never, manager as never, modules[key])
+            )
+        );
     }
 
     /** Removes the command listeners and unloads all modules. */

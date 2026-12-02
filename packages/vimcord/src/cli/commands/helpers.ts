@@ -10,6 +10,14 @@ export function requireCLIClient(context: CLICommandContext): Vimcord {
     return context.client;
 }
 
+/** Throws if any parsed flag is outside the command's supported list. */
+export function rejectUnknownFlags(context: CLICommandContext, allowed: readonly string[]): void {
+    const unknown = Array.from(context.flags.keys()).filter(flag => !allowed.includes(flag));
+    if (unknown.length) {
+        throw new Error(`Unknown flag${unknown.length === 1 ? "" : "s"}: ${unknown.map(flag => `--${flag}`).join(", ")}`);
+    }
+}
+
 export function formatBytes(bytes: number): string {
     const units = ["B", "KiB", "MiB", "GiB"];
     let value = bytes;
@@ -50,56 +58,61 @@ function resolveUniqueMatch<T>(query: string, matches: readonly T[], describe: (
     return matches[0]!;
 }
 
-/** Resolves a guild id through Discord or a unique cached guild name. */
-export async function resolveCLIGuild(client: Vimcord, query: string): Promise<Guild> {
+async function resolveCachedEntity<T>(
+    query: string,
+    options: {
+        fetchById(id: string): Promise<T | null>;
+        missingByIdMessage: string;
+        entries: Iterable<T>;
+        names(entry: T): string[];
+        describe(entry: T): string;
+        notFoundMessage: string;
+    }
+): Promise<T> {
     if (DISCORD_ID_PATTERN.test(query)) {
-        const guild = await client.fetchGuild(query);
-        if (!guild) throw new Error(`Guild '${query}' is not available to this client`);
-        return guild;
+        const entity = await options.fetchById(query);
+        if (!entity) throw new Error(options.missingByIdMessage);
+        return entity;
     }
 
     const normalized = query.toLowerCase();
-    const guilds = Array.from(client.guilds.cache.values());
+    const list = Array.from(options.entries);
     const exact = resolveUniqueMatch(
         query,
-        guilds.filter(guild => guild.name.toLowerCase() === normalized),
-        guild => `${guild.name} (${guild.id})`
+        list.filter(entry => options.names(entry).some(name => name.toLowerCase() === normalized)),
+        options.describe
     );
     if (exact) return exact;
 
     const partial = resolveUniqueMatch(
         query,
-        guilds.filter(guild => guild.name.toLowerCase().includes(normalized)),
-        guild => `${guild.name} (${guild.id})`
+        list.filter(entry => options.names(entry).some(name => name.toLowerCase().includes(normalized))),
+        options.describe
     );
-    if (!partial) throw new Error(`No cached guild matches '${query}'`);
+    if (!partial) throw new Error(options.notFoundMessage);
     return partial;
 }
 
+/** Resolves a guild id through Discord or a unique cached guild name. */
+export function resolveCLIGuild(client: Vimcord, query: string): Promise<Guild> {
+    return resolveCachedEntity(query, {
+        fetchById: id => client.fetchGuild(id),
+        missingByIdMessage: `Guild '${query}' is not available to this client`,
+        entries: client.guilds.cache.values(),
+        names: guild => [guild.name],
+        describe: guild => `${guild.name} (${guild.id})`,
+        notFoundMessage: `No cached guild matches '${query}'`
+    });
+}
+
 /** Resolves a user id through Discord or a unique cached username, tag, or global name. */
-export async function resolveCLIUser(client: Vimcord, query: string): Promise<User> {
-    if (DISCORD_ID_PATTERN.test(query)) {
-        const user = await client.fetchUser(query);
-        if (!user) throw new Error(`User '${query}' could not be fetched`);
-        return user;
-    }
-
-    const normalized = query.toLowerCase();
-    const users = Array.from(client.users.cache.values());
-    const values = (user: User): string[] =>
-        [user.username, user.tag, user.globalName].filter((value): value is string => Boolean(value));
-    const exact = resolveUniqueMatch(
-        query,
-        users.filter(user => values(user).some(value => value.toLowerCase() === normalized)),
-        user => `${user.tag} (${user.id})`
-    );
-    if (exact) return exact;
-
-    const partial = resolveUniqueMatch(
-        query,
-        users.filter(user => values(user).some(value => value.toLowerCase().includes(normalized))),
-        user => `${user.tag} (${user.id})`
-    );
-    if (!partial) throw new Error(`No cached user matches '${query}'; use a Discord user id to fetch one`);
-    return partial;
+export function resolveCLIUser(client: Vimcord, query: string): Promise<User> {
+    return resolveCachedEntity(query, {
+        fetchById: id => client.fetchUser(id),
+        missingByIdMessage: `User '${query}' could not be fetched`,
+        entries: client.users.cache.values(),
+        names: user => [user.username, user.tag, user.globalName].filter((value): value is string => Boolean(value)),
+        describe: user => `${user.tag} (${user.id})`,
+        notFoundMessage: `No cached user matches '${query}'; use a Discord user id to fetch one`
+    });
 }

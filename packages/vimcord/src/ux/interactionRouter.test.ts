@@ -367,10 +367,11 @@ describe.each(["legacy", "routed"] as const)("installed Discord.js parity: %s", 
             order.push("paginate");
         });
         await p.send(message, { participants: "anyone" });
-        message.client.emit(Events.InteractionCreate, click(message, "paginator:next") as never);
+        const navClick = click(message, "paginator:next");
+        message.client.emit(Events.InteractionCreate, navClick as never);
         await settle();
         expect(order).toEqual(["collect", "paginate"]);
-        expect(vi.mocked(dynaSend).mock.calls.at(-1)?.[1]).toMatchObject({ content: "b" });
+        expect(navClick.update).toHaveBeenCalledWith(expect.objectContaining({ content: "b" }));
         await new Promise(r => setTimeout(r, 50));
         expect(message.edit).toHaveBeenCalledWith({ components: [] });
         expect(message.client.listenerCount(Events.InteractionCreate)).toBe(0);

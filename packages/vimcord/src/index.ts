@@ -102,6 +102,6 @@ export type {
 export type { UxConfig } from "./ux/uxConfig.js";
 export { stripAnsi, DEFAULT_COLORS, Logger } from "./utils/Logger.js";
 export type { LoggerOptions, LoaderOptions, LoaderHandle } from "./utils/Logger.js";
-export { fetchGuild, fetchUser, fetchRole, fetchMember } from "./utils/clientUtils.js";
+export { fetchRole, fetchMember } from "./utils/clientUtils.js";
 export { getPackageVersion } from "./utils/packageVersion.js";
 export { getDevMode } from "./utils/process.js";

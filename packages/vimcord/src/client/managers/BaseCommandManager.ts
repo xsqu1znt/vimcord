@@ -13,31 +13,20 @@ export interface CommandFilter {
     tag?: string;
 }
 
-export abstract class BaseCommandManager<
+export class BaseCommandManager<
     K extends CommandModuleType = CommandModuleType,
     T extends AbstractCommandModule<K> = AbstractCommandModule<K>
 > extends AbstractModuleImporter<T, CommandModuleIndexType> {
-    private readonly names = new Map<string, T>();
-
     constructor(client: Vimcord) {
         super(client);
 
-        this.indexes.set("name", { key: m => m.name.toLowerCase(), map: this.names });
+        this.indexes.set("name", { key: m => m.name.toLowerCase(), map: new Map() });
         this.indexes.set("category", { key: m => m.metadata.categories, map: new Map(), isArray: true });
         this.indexes.set("tag", { key: m => m.metadata.tags, map: new Map(), isArray: true });
     }
 
-    override clear(): void {
-        this.modules.clear();
-        this.reindex();
-    }
-
-    override get(id: string): T | undefined {
-        return this.modules.get(id);
-    }
-
     override getAll(options: CommandFilter = {}): T[] {
-        return Array.from(this.modules.values()).filter(command => {
+        return super.getAll().filter(command => {
             if (options.names?.length && !options.names.includes(command.name)) return false;
             if (options.category && !command.metadata.categories?.includes(options.category)) return false;
             if (options.tag && !command.metadata.tags?.includes(options.tag)) return false;
@@ -46,7 +35,7 @@ export abstract class BaseCommandManager<
     }
 
     getByName(name: string): T | undefined {
-        return this.names.get(name.toLowerCase());
+        return this.getIndex("name", name.toLowerCase());
     }
 
     getByCategory(category: string): T[] {

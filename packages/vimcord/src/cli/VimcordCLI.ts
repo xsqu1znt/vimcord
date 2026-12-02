@@ -29,7 +29,7 @@ export class VimcordCLI {
     private started = false;
 
     /** @internal Use `setupCLI()` to initialize the process singleton. */
-    constructor(private readonly onStop?: () => void) {
+    constructor() {
         this.logger = new CLILogger();
         this.commands = [...createBuiltinCLICommands()];
     }
@@ -66,7 +66,6 @@ export class VimcordCLI {
         this.client = null;
         this.started = false;
         deactivateCLIController(this);
-        this.onStop?.();
     }
 
     /** Queues a slash-prefixed input line for serial execution. */

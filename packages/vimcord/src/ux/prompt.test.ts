@@ -146,16 +146,19 @@ describe("prompt resolution payload", () => {
         message.components = [row];
         const updated = { ...message, id: "updated" };
         let finishEdit!: () => void;
-        message.edit.mockImplementation(
-            () =>
-                new Promise(resolve => {
-                    finishEdit = () => resolve(updated);
-                })
-        );
+        const finishPromise = () =>
+            new Promise(resolve => {
+                finishEdit = () => resolve(updated);
+            });
+        message.edit.mockImplementation(finishPromise);
         collector.stop.mockImplementation(reason => collector.emit("end", [], reason));
         vi.mocked(dynaSend).mockResolvedValue(message);
         const deferUpdate = vi.fn(async function (this: { deferred: boolean }) {
             this.deferred = true;
+        });
+        const update = vi.fn(async function (this: { replied: boolean }, _options: unknown) {
+            this.replied = true;
+            return { resource: { message: await finishPromise() } };
         });
         const onResolve = vi.fn(async context => {
             expect(context).toMatchObject({ message, status });
@@ -174,16 +177,20 @@ describe("prompt resolution payload", () => {
         });
         await new Promise(resolve => setImmediate(resolve));
         if (customId) {
-            collector.emit("collect", createClick(customId, { deferUpdate }));
+            collector.emit("collect", createClick(customId, { deferUpdate, update }));
             // A second click already admitted before the stop must not overwrite the first decision.
             collector.emit("collect", createClick("prompt:reject", { deferUpdate }));
         } else collector.emit("end", [], "time");
         await new Promise(resolve => setImmediate(resolve));
         expect(onResolve).toHaveBeenCalledOnce();
-        if (customId) expect(deferUpdate).toHaveBeenCalled();
-        expect(message.edit).toHaveBeenCalledOnce();
         expect(settled).toBe(false);
-        const payload = message.edit.mock.calls[0]![0];
+        const payload = customId ? (update.mock.calls[0]![0] as any) : message.edit.mock.calls[0]![0];
+        if (customId) {
+            expect(update).toHaveBeenCalledOnce();
+            expect(message.edit).not.toHaveBeenCalled();
+        } else {
+            expect(message.edit).toHaveBeenCalledOnce();
+        }
         expect(payload).toMatchObject({ embeds: [{ description: "Result" }], allowedMentions: { repliedUser: false } });
         expect(payload.components[0].components.every((c: { disabled: boolean }) => c.disabled)).toBe(true);
         if (customId) {
@@ -194,6 +201,35 @@ describe("prompt resolution payload", () => {
         }
         finishEdit();
         expect((await pending).message).toBe(updated);
+    });
+
+    it("falls back to deferUpdate() and message.edit() when an async onResolve exceeds the safety deadline", async () => {
+        vi.useFakeTimers();
+        try {
+            const { message, collector } = createFakeMessage();
+            message.edit.mockResolvedValue(message);
+            collector.stop.mockImplementation(reason => collector.emit("end", [], reason));
+            vi.mocked(dynaSend).mockResolvedValue(message);
+            let finishResolve!: () => void;
+            const click = createClick("prompt:confirm");
+            const pending = promptMessage({} as never, {
+                timeout: 10_000,
+                onResolve: () =>
+                    new Promise(resolve => {
+                        finishResolve = () => resolve({ action: "disable", content: "Slow result" });
+                    })
+            });
+            await vi.advanceTimersByTimeAsync(0);
+            collector.emit("collect", click);
+            await vi.advanceTimersByTimeAsync(1_050);
+            expect(click.deferUpdate).toHaveBeenCalledOnce();
+            finishResolve();
+            await pending;
+            expect(click.update).not.toHaveBeenCalled();
+            expect(message.edit).toHaveBeenCalledWith(expect.objectContaining({ content: "Slow result" }));
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("propagates a failed final edit without rerunning the callback", async () => {

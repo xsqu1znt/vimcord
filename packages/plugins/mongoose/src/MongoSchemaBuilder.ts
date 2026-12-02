@@ -511,7 +511,12 @@ export class MongoSchemaBuilder<
             const cacheKey = this.getCacheKey(filter);
             if (cacheKey !== undefined) {
                 const entry = this.cacheEntries.get(cacheKey);
-                if (entry && entry.expiresAt > Date.now()) return true;
+                if (entry) {
+                    if (entry.expiresAt > Date.now()) return true;
+                    this.cacheEntries.delete(cacheKey);
+                }
+                const pending = this.inFlight.get(cacheKey);
+                if (pending) return Boolean(await pending);
             }
         }
         return !!(await model.exists(filter).setOptions(resolvedOptions));
@@ -622,7 +627,7 @@ export class MongoSchemaBuilder<
             } as mongo.UpdateOptions & MongooseUpdateQueryOptions<LeanDoc<Def, Opts>>);
             return result;
         } finally {
-            this.invalidateUpdateCache(filter, update, options);
+            this.invalidateUpdateCache(filter, update, queryOptions);
         }
     }
 
@@ -637,21 +642,11 @@ export class MongoSchemaBuilder<
         update: UpdateQuery<LeanDoc<Def, Opts>>,
         options?: Options
     ): Promise<ProjectedWriteDoc<Def, Opts, Options>> {
-        const model = this.model;
-        const queryOptions = this.resolveOptions(options);
-        try {
-            // The model shortcut applies projections twice, dropping `_id: 0` from inclusion projections.
-            const result = await model.findOne().findOneAndUpdate(filter, update, {
-                returnDocument: "after",
-                ...queryOptions,
-                upsert: true,
-                lean: queryOptions.lean ?? true
-            });
-
-            return result as unknown as ProjectedWriteDoc<Def, Opts, Options>;
-        } finally {
-            this.invalidateUpdateCache(filter, update, queryOptions);
-        }
+        return (await this.update(filter, update, {
+            ...options,
+            returnDocument: "after",
+            upsert: true
+        })) as unknown as ProjectedWriteDoc<Def, Opts, Options>;
     }
 
     /**
@@ -757,26 +752,13 @@ export class MongoSchemaBuilder<
     ): Promise<FetchDoc<Def, Opts, Options> | null> {
         const model = this.model;
         const cache = this.options.cache;
-        if (cache && !options && !sessionContext.getStore()?.session) {
-            const cacheKey = this.getCacheKey(filter);
-            const result =
-                cacheKey === undefined
-                    ? await model.findOne(filter, null, { lean: true })
-                    : await this.readCached(cacheKey, cache.ttl, () => model.findOne(filter, null, { lean: true }).exec());
-            return result as FetchDoc<Def, Opts, Options> | null;
-        }
-
         const required = options?.required === true;
-        let queryOptions: QueryOptions<LeanDoc<Def, Opts>> | undefined;
-        if (options) {
-            if (Object.hasOwn(options, "required")) {
-                const { required: _required, ...rest } = options as QueryOptions<LeanDoc<Def, Opts>> & {
-                    required?: boolean;
-                };
-                queryOptions = rest;
-            } else {
-                queryOptions = options;
-            }
+        let queryOptions: QueryOptions<LeanDoc<Def, Opts>> | undefined = options;
+        if (options && Object.hasOwn(options, "required")) {
+            const { required: _required, ...rest } = options as QueryOptions<LeanDoc<Def, Opts>> & {
+                required?: boolean;
+            };
+            queryOptions = rest;
         }
         const resolvedOptions = this.resolveOptions(queryOptions);
         const lean = resolvedOptions.lean ?? true;
@@ -784,13 +766,12 @@ export class MongoSchemaBuilder<
             cache && lean === true && isCacheableOptions(resolvedOptions as Record<string, unknown>)
                 ? this.getCacheKey(filter)
                 : undefined;
+        const findOptions = options || resolvedOptions.session ? { ...resolvedOptions, lean } : { lean: true };
 
         const result =
             cacheKey === undefined || !cache
-                ? await model.findOne(filter, null, { ...resolvedOptions, lean })
-                : await this.readCached(cacheKey, cache.ttl, () =>
-                      model.findOne(filter, null, { ...resolvedOptions, lean }).exec()
-                  );
+                ? await model.findOne(filter, null, findOptions)
+                : await this.readCached(cacheKey, cache.ttl, () => model.findOne(filter, null, findOptions).exec());
         if (required && !result) throw new DocumentNotFoundError(this.collection, filter);
 
         return result as FetchDoc<Def, Opts, Options> | null;
@@ -915,7 +896,7 @@ export class MongoSchemaBuilder<
             } as mongo.UpdateOptions & MongooseUpdateQueryOptions<LeanDoc<Def, Opts>>);
             return result;
         } finally {
-            this.invalidateUpdateCache(filter, update, options);
+            this.invalidateUpdateCache(filter, update, queryOptions);
         }
     }
 

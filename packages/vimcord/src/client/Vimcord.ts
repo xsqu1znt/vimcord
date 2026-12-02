@@ -14,9 +14,8 @@ import { ModuleManager } from "@/client/managers/ModuleManager.js";
 import { VimcordError } from "@/errors/VimcordError.js";
 import { PluginManager } from "@/plugins/index.js";
 import { fetchGuild, fetchUser } from "@/utils/clientUtils.js";
-import { getDevMode } from "@/utils/process.js";
 import { applyUxConfig, resetUxConfig, uxConfig } from "@/ux/uxConfig.js";
-import { defaultStaffGlobals, resolveDefaultVersion } from "./globals.js";
+import { defaultAppGlobals, defaultStaffGlobals } from "./globals.js";
 import { StatusManager } from "./StatusManager.js";
 import { VimcordLogger } from "./VimcordLogger.js";
 
@@ -99,14 +98,15 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     constructor(options: VimcordClientOptions) {
         if (Vimcord.instance) throw new VimcordError("Only one Vimcord client can exist in a process", "CLIENT_ERROR");
 
+        const defaults = defaultAppGlobals(options.version);
         const {
-            name = "Discord Bot",
-            version,
-            devMode = getDevMode(),
-            verbose = false,
-            commandLogging = true,
-            cli = true,
-            banner = true,
+            name = defaults.name,
+            version = defaults.version,
+            devMode = defaults.devMode,
+            verbose = defaults.verbose,
+            commandLogging = defaults.commandLogging,
+            cli = defaults.cli,
+            banner = defaults.banner,
             staff,
             plugins,
             modules,
@@ -121,7 +121,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         super(clientOptions);
 
         this.name = name;
-        this.version = resolveDefaultVersion(version);
+        this.version = version;
         this._devMode = devMode;
         this._verbose = verbose;
         this.commandLogging = commandLogging;
@@ -183,10 +183,11 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
                 this.logger.error(`[Vimcord] Failed to sync ${scope} application commands`, error as Error);
             }
         };
-        await sync("global", () => commands.push());
+        const tasks = [sync("global", () => commands.push())];
         if (appCommands.some(command => command.registration.guilds?.length)) {
-            await sync("guild", () => commands.pushByGuild());
+            tasks.push(sync("guild", () => commands.pushByGuild()));
         }
+        await Promise.all(tasks);
     }
 
     /** Releases everything a failed login acquired so calling `login()` again starts clean. */
@@ -250,7 +251,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
 
         const errors: unknown[] = [];
         try {
-            await this.status.destroy();
+            this.status.destroy();
         } catch (error) {
             errors.push(error);
         }

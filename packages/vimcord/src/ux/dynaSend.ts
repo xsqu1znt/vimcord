@@ -3,7 +3,6 @@ import type {
     ButtonBuilder,
     CommandInteraction,
     ContainerBuilder,
-    DMChannel,
     ForwardOptions,
     GuildTextBasedChannel,
     InteractionEditReplyOptions,
@@ -14,14 +13,11 @@ import type {
     MessageEditOptions,
     MessageMentionOptions,
     MessageReplyOptions,
-    NewsChannel,
     PollData,
     RepliableInteraction,
     ReplyOptions,
     StickerResolvable,
-    TextBasedChannel,
-    TextChannel,
-    ThreadChannel
+    TextBasedChannel
 } from "discord.js";
 import type { BetterContainer } from "./BetterContainer.js";
 
@@ -82,11 +78,6 @@ export type TriggeredMessage = Message & {
 export type SentMessage<T> = [T] extends [TriggeredSendHandler] ? TriggeredMessage : Message;
 
 export type EmbedResolvable = NonNullable<BaseMessageOptions["embeds"]>[number];
-export type InteractionResolveable = CommandInteraction | RepliableInteraction | MessageComponentInteraction;
-export type UserResolvable = GuildMember | User | string;
-
-export type SendableTextChannel = DMChannel | TextChannel | NewsChannel | ThreadChannel;
-
 export type SendableComponent = BetterContainer | ContainerBuilder | ActionRowBuilder<MessageActionRowComponentBuilder>;
 export type RequiredDynaSendOptions = AtLeastOne<DynaSendOptions, SendableContentKeys>;
 
@@ -160,13 +151,6 @@ function toFlagsBitField(flags: NonNullable<InteractionReplyOptions["flags"]>): 
     return new MessageFlagsBitField(flags as never);
 }
 
-/** Whether `flags` includes any of `check`, resolving each array entry as its own (possibly combined) bitfield. */
-export function hasAnyMessageFlag(flags: InteractionReplyOptions["flags"], check: readonly MessageFlags[]): boolean {
-    if (flags == null) return false;
-    if (Array.isArray(flags)) return flags.some(f => toFlagsBitField(f).any(check));
-    return toFlagsBitField(flags).any(check);
-}
-
 /** Adds a flag to a flags value, resolving through `MessageFlagsBitField`. */
 export function addMessageFlag(
     flags: InteractionReplyOptions["flags"],
@@ -174,6 +158,13 @@ export function addMessageFlag(
 ): NonNullable<InteractionReplyOptions["flags"]> {
     if (flags == null) return flag as NonNullable<InteractionReplyOptions["flags"]>;
     return toFlagsBitField(flags).add(flag).bitfield as NonNullable<InteractionReplyOptions["flags"]>;
+}
+
+/** Strips flags Discord rejects on edits (`Ephemeral`, `SuppressNotifications`), returning `undefined` if none remain. */
+export function stripEditFlags(flags: InteractionReplyOptions["flags"]): number | undefined {
+    if (flags == null) return undefined;
+    const remaining = toFlagsBitField(flags).remove(...EXCLUDE_EPHEMERAL_AND_SUPPRESS).bitfield;
+    return remaining || undefined;
 }
 
 // Removes flags that are not applicable to certain send methods (e.g., Ephemeral for channels)

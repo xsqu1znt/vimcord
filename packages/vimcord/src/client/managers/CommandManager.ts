@@ -78,31 +78,23 @@ function formatSyncResult(result: SyncResult): string {
 }
 
 export class PrefixCommandManager extends BaseCommandManager<CommandModuleType.Prefix, PrefixCommandModule> {
-    private readonly aliases = new Map<string, PrefixCommandModule[]>();
-
     constructor(client: Vimcord) {
         super(client);
-        this.indexes.set("alias", { key: m => m.aliases, map: this.aliases, isArray: true });
+        this.indexes.set("alias", { key: m => m.aliases, map: new Map(), isArray: true });
     }
 
     getByTrigger(trigger: string): PrefixCommandModule | undefined {
-        return this.getByName(trigger) ?? this.aliases.get(trigger.toLowerCase())?.[0];
+        return this.getByName(trigger) ?? this.getIndex("alias", trigger.toLowerCase(), true)[0];
     }
 }
 
-export class SlashCommandManager extends BaseCommandManager<CommandModuleType.Slash, SlashCommandModule> {}
-
-export class MessageContextCommandManager extends BaseCommandManager<
-    CommandModuleType.MessageContext,
-    MessageContextCommandModule
-> {}
-
-export class UserContextCommandManager extends BaseCommandManager<CommandModuleType.UserContext, UserContextCommandModule> {}
-
 export class CommandManager {
     readonly prefix: PrefixCommandManager;
-    readonly slash: SlashCommandManager;
-    readonly context: { message: MessageContextCommandManager; user: UserContextCommandManager };
+    readonly slash: BaseCommandManager<CommandModuleType.Slash, SlashCommandModule>;
+    readonly context: {
+        message: BaseCommandManager<CommandModuleType.MessageContext, MessageContextCommandModule>;
+        user: BaseCommandManager<CommandModuleType.UserContext, UserContextCommandModule>;
+    };
 
     private interactionListener: ((interaction: Interaction) => Promise<boolean> | boolean) | undefined;
     private messageListener: ((message: Message) => Promise<boolean> | boolean) | undefined;
@@ -111,8 +103,8 @@ export class CommandManager {
 
     constructor(readonly client: Vimcord) {
         this.prefix = new PrefixCommandManager(client);
-        this.slash = new SlashCommandManager(client);
-        this.context = { message: new MessageContextCommandManager(client), user: new UserContextCommandManager(client) };
+        this.slash = new BaseCommandManager(client);
+        this.context = { message: new BaseCommandManager(client), user: new BaseCommandManager(client) };
     }
 
     /**
@@ -199,12 +191,13 @@ export class CommandManager {
         );
 
         // --- Remote Sync ---
-        const existing = (await client.rest.get(Routes.applicationCommands(client.user.id))) as RemoteApplicationCommand[];
+        const collectionRoute = Routes.applicationCommands(client.user.id);
+        const existing = (await client.rest.get(collectionRoute)) as RemoteApplicationCommand[];
         const result = await this.syncRemoteCommands(commands, existing, {
             scope: "global",
-            createRoute: Routes.applicationCommands(client.user.id),
-            editRoute: commandId => Routes.applicationCommand(client.user.id, commandId),
-            deleteRoute: prune ? commandId => Routes.applicationCommand(client.user.id, commandId) : undefined
+            collectionRoute,
+            commandRoute: commandId => Routes.applicationCommand(client.user.id, commandId),
+            prune
         });
         this.client.logger.module(COMMAND_MANAGER_LOGGER, "🗸 Pushed app commands");
         this.client.logger.module(COMMAND_MANAGER_LOGGER, formatSyncResult(result));
@@ -267,16 +260,13 @@ export class CommandManager {
 
             const guildName = client.guilds.cache.get(guildId)?.name ?? "n/a";
             try {
-                const existing = (await client.rest.get(
-                    Routes.applicationGuildCommands(client.user.id, guildId)
-                )) as RemoteApplicationCommand[];
+                const collectionRoute = Routes.applicationGuildCommands(client.user.id, guildId);
+                const existing = (await client.rest.get(collectionRoute)) as RemoteApplicationCommand[];
                 const result = await this.syncRemoteCommands(payload, existing, {
                     scope: "guild",
-                    createRoute: Routes.applicationGuildCommands(client.user.id, guildId),
-                    editRoute: commandId => Routes.applicationGuildCommand(client.user.id, guildId, commandId),
-                    deleteRoute: prune
-                        ? commandId => Routes.applicationGuildCommand(client.user.id, guildId, commandId)
-                        : undefined
+                    collectionRoute,
+                    commandRoute: commandId => Routes.applicationGuildCommand(client.user.id, guildId, commandId),
+                    prune
                 });
                 this.client.logger.module(COMMAND_MANAGER_LOGGER, `Pushed app commands to ${guildName} (${guildId})`);
                 this.client.logger.module(COMMAND_MANAGER_LOGGER, formatSyncResult(result));
@@ -455,15 +445,15 @@ export class CommandManager {
         };
     }
 
-    /** Creates missing commands and patches changed ones in one scope, then deletes unmatched remote commands when `deleteRoute` is given. */
+    /** Syncs one scope against remote commands: bulk PUT when pruning and diffs exist (0 writes when unchanged), or per-command POST/PATCH when filtered. */
     private async syncRemoteCommands(
         commands: PreparedCommand[],
         existing: RemoteApplicationCommand[],
-        routes: {
+        options: {
             scope: ApplicationCommandRegistrationScope;
-            createRoute: RestRoute;
-            editRoute(commandId: string): RestRoute;
-            deleteRoute?(commandId: string): RestRoute;
+            collectionRoute: RestRoute;
+            commandRoute(commandId: string): RestRoute;
+            prune: boolean;
         }
     ): Promise<SyncResult> {
         const result: SyncResult = { created: 0, updated: 0, unchanged: 0, deleted: 0 };
@@ -471,20 +461,38 @@ export class CommandManager {
         // Name and type form Discord's stable command identity across local and remote payloads
         const existingByKey = new Map(existing.map(command => [createApplicationCommandKey(command), command]));
 
+        if (options.prune) {
+            for (const command of commands) {
+                const existingCommand = existingByKey.get(command.key);
+                existingByKey.delete(command.key);
+                if (!existingCommand) result.created++;
+                else if (command.signature !== createApplicationCommandSignature(existingCommand, options.scope))
+                    result.updated++;
+                else result.unchanged++;
+            }
+            result.deleted = existingByKey.size;
+
+            if (result.created || result.updated || result.deleted) {
+                // Bulk overwrite preserves command IDs/permissions for matching commands and collapses all writes into 1 REST call.
+                await this.client.rest.put(options.collectionRoute, {
+                    body: commands.map(command => createApplicationCommandUpdatePayload(command.payload, options.scope))
+                });
+            }
+            return result;
+        }
+
         for (const command of commands) {
             const existingCommand = existingByKey.get(command.key);
             existingByKey.delete(command.key);
             if (!existingCommand) {
-                // Missing remote commands can be created without disturbing existing ids
-                await this.client.rest.post(routes.createRoute, { body: command.payload });
+                await this.client.rest.post(options.collectionRoute, { body: command.payload });
                 result.created++;
                 continue;
             }
 
-            if (command.signature !== createApplicationCommandSignature(existingCommand, routes.scope)) {
-                // Patch changed commands so unchanged command ids and permissions stay intact
-                await this.client.rest.patch(routes.editRoute(existingCommand.id), {
-                    body: createApplicationCommandUpdatePayload(command.payload, routes.scope)
+            if (command.signature !== createApplicationCommandSignature(existingCommand, options.scope)) {
+                await this.client.rest.patch(options.commandRoute(existingCommand.id), {
+                    body: createApplicationCommandUpdatePayload(command.payload, options.scope)
                 });
                 result.updated++;
                 continue;
@@ -493,12 +501,6 @@ export class CommandManager {
             result.unchanged++;
         }
 
-        // Whatever is left has no local module
-        if (!routes.deleteRoute) return result;
-        for (const stale of existingByKey.values()) {
-            await this.client.rest.delete(routes.deleteRoute(stale.id));
-            result.deleted++;
-        }
         return result;
     }
 }

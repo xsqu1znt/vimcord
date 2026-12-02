@@ -29,6 +29,7 @@ import {
     ThumbnailBuilder
 } from "discord.js";
 import { addMessageFlag, chunkIntoRows, dynaSend, toSendableComponents } from "./dynaSend.js";
+import { joinLines } from "./shared.js";
 import { resolveEmbedColor, resolveUxColor } from "./uxConfig.js";
 
 /** Initial appearance of a Components V2 container. */
@@ -72,12 +73,6 @@ export interface BetterContainerSeparatorOptions {
     divider?: boolean;
     /** Vertical spacing around the separator. @default 1 */
     spacing?: number;
-}
-
-/** Joins lines, dropping conditional falsey values. An empty string inside a list stays as a blank line. */
-function normalizeText(text: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[]): string {
-    const lines = Array.isArray(text) ? text : [text];
-    return lines.filter(line => typeof line === "string").join("\n");
 }
 
 /** Builds Components V2 containers and sends them through Discord targets. */
@@ -128,7 +123,7 @@ export class BetterContainer {
      * @param text Text content or lines to add
      */
     addText(text: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[]): this {
-        const content = normalizeText(text);
+        const content = joinLines(text);
         if (content) this.container.addTextDisplayComponents(display => display.setContent(content));
         return this;
     }
@@ -165,7 +160,7 @@ export class BetterContainer {
     addSection(options: BetterContainerSectionOptions): this {
         this.container.addSectionComponents(section => {
             // --- Text ---
-            const text = normalizeText(options.text);
+            const text = joinLines(options.text);
             if (text) section.addTextDisplayComponents(display => display.setContent(text));
 
             // --- Accessory ---

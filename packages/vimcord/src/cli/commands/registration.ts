@@ -4,13 +4,7 @@ import type { CLICommand, CLICommandContext } from "../types.js";
 
 import { matchesEnvironment } from "@/abstracts/AbstractModule.js";
 import { getCLIFlagValues, hasCLIFlag } from "../parser.js";
-import { requireCLIClient, resolveCLIGuild } from "./helpers.js";
-
-function rejectUnknownFlags(context: CLICommandContext, allowed: readonly string[]): void {
-    const unknown = Array.from(context.flags.keys()).filter(flag => !allowed.includes(flag));
-    if (unknown.length)
-        throw new Error(`Unknown flag${unknown.length === 1 ? "" : "s"}: ${unknown.map(flag => `--${flag}`).join(", ")}`);
-}
+import { rejectUnknownFlags, requireCLIClient, resolveCLIGuild } from "./helpers.js";
 
 function readCommandFilter(context: CLICommandContext): CommandFilter {
     const names = getCLIFlagValues(context.flags, "names").flatMap(value =>
@@ -126,12 +120,6 @@ function createUnregisterCommand(): CLICommand {
         description: "Removes every remote application command from a global or guild scope.",
         usage: "/unregister <global|guild> [guilds...|all] --confirm",
         execute: async context => {
-            rejectUnknownFlags(context, ["confirm"]);
-            if (getCLIFlagValues(context.flags, "confirm").length) {
-                throw new Error("--confirm does not accept a value");
-            }
-            const client = requireCLIClient(context);
-            const scope = readScope(context, "unregister");
             if (
                 hasCLIFlag(context.flags, "names") ||
                 hasCLIFlag(context.flags, "category") ||
@@ -139,6 +127,12 @@ function createUnregisterCommand(): CLICommand {
             ) {
                 throw new Error("Selective unregistering is not supported; the selected remote scope is cleared completely");
             }
+            rejectUnknownFlags(context, ["confirm"]);
+            if (getCLIFlagValues(context.flags, "confirm").length) {
+                throw new Error("--confirm does not accept a value");
+            }
+            const client = requireCLIClient(context);
+            const scope = readScope(context, "unregister");
 
             const guildIds = scope === "guild" ? await resolveGuildIds(client, context.args.slice(1)) : [];
             if (scope === "global" && context.args.length > 1) {

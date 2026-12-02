@@ -32,6 +32,7 @@ function getDefaultApplicationCommandContexts(
 function normalizeRecord(record: Record<string, unknown>): Record<string, unknown> {
     return Object.fromEntries(
         Object.entries(record)
+            .sort(([a], [b]) => a.localeCompare(b))
             .map(([key, value]) => [key, normalizeValue(value)] as const)
             .filter(([, value]) => value !== undefined)
     );
@@ -95,27 +96,12 @@ function normalizeApplicationCommandData(
             scope === "global" ? normalizeNumberSet(contexts ?? getDefaultApplicationCommandContexts(command)) : undefined,
         integration_types:
             scope === "global" && !isNumberSet(integrationTypes, DEFAULT_APPLICATION_COMMAND_INTEGRATION_TYPES)
-                ? integrationTypes
+                ? normalizeNumberSet(integrationTypes)
                 : undefined,
         nsfw: nsfw === false ? undefined : nsfw,
         name_localizations: "name_localizations" in command ? command.name_localizations : undefined,
         description_localizations: "description_localizations" in command ? command.description_localizations : undefined
     });
-}
-
-function sortValue(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(sortValue);
-    if (!value || typeof value !== "object") return value;
-
-    return Object.fromEntries(
-        Object.entries(value as Record<string, unknown>)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([key, val]) => [key, sortValue(val)])
-    );
-}
-
-function stableStringify(value: unknown): string {
-    return JSON.stringify(sortValue(value));
 }
 
 export function createApplicationCommandKey(
@@ -129,15 +115,7 @@ export function createApplicationCommandSignature(
     command: RESTPostAPIApplicationCommandsJSONBody | RemoteApplicationCommand,
     scope: ApplicationCommandRegistrationScope
 ): string {
-    return stableStringify(normalizeApplicationCommandData(command, scope));
-}
-
-export function hasApplicationCommandChanged(
-    local: RESTPostAPIApplicationCommandsJSONBody,
-    remote: RemoteApplicationCommand,
-    scope: ApplicationCommandRegistrationScope
-): boolean {
-    return createApplicationCommandSignature(local, scope) !== createApplicationCommandSignature(remote, scope);
+    return JSON.stringify(normalizeApplicationCommandData(command, scope));
 }
 
 /** Adds explicit global contexts when a PATCH must restore Discord's default availability. */

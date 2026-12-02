@@ -1041,6 +1041,15 @@ describe("bounded read cache", () => {
                 expect(await CachedCooldowns.exists({ key: "warm" })).toBe(true);
             });
             expect(spy).toHaveBeenCalledTimes(2);
+
+            // An in-flight fetch coalesces with exists() so no second DB query fires.
+            await CachedCooldowns.create({ key: "inflight", hits: 1 });
+            const fetchPromise = CachedCooldowns.fetch({ key: "inflight" });
+            const existsPromise = CachedCooldowns.exists({ key: "inflight" });
+            const [fetched, exists] = await Promise.all([fetchPromise, existsPromise]);
+            expect(fetched).toMatchObject({ key: "inflight" });
+            expect(exists).toBe(true);
+            expect(spy).toHaveBeenCalledTimes(2);
         } finally {
             spy.mockRestore();
         }

@@ -49,7 +49,9 @@ export function getPackageVersion(packageName: string, workspacePath: string): s
     return findWorkspacePackageVersion(packageName, workspacePath);
 }
 
+let cachedVimcordVersion: string | undefined;
+
 /** Resolves the installed Vimcord framework version, including monorepo development environments. */
 export function getVimcordPackageVersion(): string {
-    return getPackageVersion("vimcord", "packages/vimcord") ?? "unknown";
+    return (cachedVimcordVersion ??= getPackageVersion("vimcord", "packages/vimcord") ?? "unknown");
 }

@@ -10,12 +10,11 @@ import type {
     SlashCommandModuleOptions
 } from "@/abstracts/index.js";
 import type { Vimcord } from "@/client/index.js";
-import type { CommandRestrictions } from "@/commands/commandPermissions.js";
 
 import { ApplicationCommandOptionType, SlashCommandBuilder } from "discord.js";
 import { AbstractCommandModule, CommandModuleType } from "@/abstracts/index.js";
 import { resolveDeferReply } from "@/commands/commandDeferral.js";
-import { pickRestrictions, warnUnrecognizedAccessKeys } from "@/commands/commandPermissions.js";
+import { warnUnrecognizedAccessKeys } from "@/commands/commandPermissions.js";
 import { applyGuildOnlyContexts, resolveRegistration } from "@/commands/commandRegistration.js";
 import { ModuleError } from "@/errors/ModuleError.js";
 
@@ -94,8 +93,6 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
 
     /** Discord.js builder or callback configuring the application command. */
     readonly builder: SlashCommandBuilderResolvable;
-    /** Defers the interaction before the handler runs. */
-    override readonly deferReply: SlashCommandModuleOptions["deferReply"];
     /** Guild and global application command registration scopes. */
     readonly registration: ResolvedAppCommandRegistration;
     /** Handlers keyed by subcommand name or slash group:subcommand path. */
@@ -103,7 +100,6 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
     /** Handler returning choices for the focused slash option. */
     readonly autocomplete: SlashCommandAutocompleteHandler | undefined;
 
-    private readonly subcommandRestrictions = new Map<string, { allowBots?: boolean; restrictions?: CommandRestrictions }>();
     private readonly configuredExecute: ((ctx: CommandModuleContext<CommandModuleType.Slash>) => unknown) | undefined;
 
     constructor(options: SlashCommandModuleOptions) {
@@ -119,15 +115,11 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
         });
 
         this.builder = builder;
-        this.deferReply = options.deferReply;
         this.registration = resolveRegistration(options.registration);
         this.subcommands = subcommands;
-        for (const [path, sub] of subcommands) {
-            this.subcommandRestrictions.set(path, { allowBots: sub.allowBots, restrictions: pickRestrictions(sub) });
-        }
+        this.indexSubcommandRestrictions(subcommands);
         this.autocomplete = options.autocomplete;
         this.configuredExecute = options.execute as typeof this.configuredExecute;
-        this.directExecution = new.target === SlashCommandModule;
     }
 
     /**
@@ -164,18 +156,8 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
         return ctx;
     }
 
-    protected override getSubcommand(
-        ctx: CommandModuleHookContext<CommandModuleType.Slash>
-    ): { allowBots?: boolean; restrictions?: CommandRestrictions } | undefined {
-        return ctx.subcommand ? this.subcommandRestrictions.get(ctx.subcommand) : undefined;
-    }
-
     protected override findUnknownRoute(ctx: CommandModuleHookContext<CommandModuleType.Slash>): string | undefined {
         return ctx.subcommand ?? undefined;
-    }
-
-    protected override canExecuteDirectly(): boolean {
-        return !this.subcommands.size && super.canExecuteDirectly();
     }
 
     protected override prepareExecute(ctx: CommandModuleContext<CommandModuleType.Slash>): void | Promise<void> {

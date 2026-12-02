@@ -63,23 +63,13 @@ export class StatusManager {
         return Array.isArray(profile.activity) ? profile.activity : [profile.activity];
     }
 
-    private async getReadyClient(): Promise<Vimcord<true> | null> {
-        const ready = await this.client.awaitReady();
-        if (!ready || !this.client.isReady() || !this.client.user) {
-            this.client.logger.warn("[StatusManager] Cannot manage activity before the client is ready");
-            return null;
-        }
-
-        return this.client;
-    }
-
     private isCurrent(version: number): boolean {
         return version === this.version;
     }
 
     private async setActivity(activity: VimcordStatusActivity, version: number): Promise<void> {
-        const client = await this.getReadyClient();
-        if (!client?.user || !this.isCurrent(version)) return;
+        if (!this.client.isReady() || !this.client.user || !this.isCurrent(version)) return;
+        const client = this.client;
 
         const { status = "online", shardId, name: activityName, ...activityOptions } = activity;
         let name: string;
@@ -178,7 +168,7 @@ export class StatusManager {
     }
 
     /** Clears the current activity and stops rotation. */
-    async clear(): Promise<this> {
+    clear(): this {
         this.version++;
         this.pause();
         this.currentProfile = null;
@@ -194,9 +184,8 @@ export class StatusManager {
     }
 
     /** Destroys the manager and clears the current activity. */
-    async destroy(): Promise<this> {
+    destroy(): this {
         this.client.off("clientReady", this.handleReady);
-        await this.clear();
-        return this;
+        return this.clear();
     }
 }

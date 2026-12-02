@@ -61,6 +61,7 @@ describe("run-once migrations", () => {
         expect(other).not.toHaveBeenCalled();
         expect(order).toEqual(["first", "second"]);
         expect(await records().findOne({ _id: "second" })).toMatchObject({ ranAt: expect.any(Date) });
+        expect(LOG).not.toHaveBeenCalledWith("mongoose", expect.stringContaining("Waiting for another runner"));
     });
 
     it("waits on another runner's active claim, then skips it once that runner completes", async () => {
@@ -108,8 +109,10 @@ describe("run-once migrations", () => {
         secondPlugin.defineMigration("stuck", run);
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-            // The wait deadline is fixed when the claim starts, so jumping the clock expires it on the first poll.
             const waiting = secondPlugin.onPluginsInstalled();
+            await vi.waitFor(() =>
+                expect(LOG).toHaveBeenCalledWith("mongoose", "Waiting for another runner to finish migration 'stuck'")
+            );
             vi.setSystemTime(Date.now() + 5 * 60_000);
             await expect(waiting).rejects.toThrow(/'stuck' is already running.*_migrations collection by hand/);
         } finally {

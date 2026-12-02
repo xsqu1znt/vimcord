@@ -490,7 +490,7 @@ describe("CommandManager registration preparation", () => {
         });
     });
 
-    it("pushes only guild-scoped commands to the guilds they name when no guilds are given, pruning there", async () => {
+    it("pushes only guild-scoped commands to the guilds they name when no guilds are given, pruning there in one bulk PUT", async () => {
         const client = createRegistrationClient();
         const manager = new CommandManager(client as unknown as Vimcord);
         vi.spyOn(manager, "getAllAppCommands").mockReturnValue([command("all"), command("staff", ["guild-3"])] as never);
@@ -498,10 +498,11 @@ describe("CommandManager registration preparation", () => {
 
         expect(await manager.pushByGuild()).toBe(true);
         expect(client.rest.get).toHaveBeenCalledExactlyOnceWith(Routes.applicationGuildCommands("app", "guild-3"));
-        expect(client.rest.post).toHaveBeenCalledExactlyOnceWith(Routes.applicationGuildCommands("app", "guild-3"), {
-            body: { name: "staff", description: "d", type: 1 }
+        expect(client.rest.put).toHaveBeenCalledExactlyOnceWith(Routes.applicationGuildCommands("app", "guild-3"), {
+            body: [{ name: "staff", description: "d", type: 1 }]
         });
-        expect(client.rest.delete).toHaveBeenCalledExactlyOnceWith(Routes.applicationGuildCommand("app", "guild-3", "old"));
+        expect(client.rest.post).not.toHaveBeenCalled();
+        expect(client.rest.delete).not.toHaveBeenCalled();
     });
 
     it("keeps syncing other guilds after one fails, and reports the failure", async () => {
@@ -514,13 +515,13 @@ describe("CommandManager registration preparation", () => {
         });
 
         expect(await manager.pushByGuild()).toBe(false);
-        expect(client.rest.post).toHaveBeenCalledExactlyOnceWith(Routes.applicationGuildCommands("app", "guild-2"), {
-            body: { name: "staff", description: "d", type: 1 }
+        expect(client.rest.put).toHaveBeenCalledExactlyOnceWith(Routes.applicationGuildCommands("app", "guild-2"), {
+            body: [{ name: "staff", description: "d", type: 1 }]
         });
         expect(client.logger.error).toHaveBeenCalledOnce();
     });
 
-    it("deletes stale global commands only on an unfiltered push", async () => {
+    it("prunes stale global commands only on an unfiltered push", async () => {
         const client = createRegistrationClient();
         const manager = new CommandManager(client as unknown as Vimcord);
         vi.spyOn(manager, "getAllAppCommands").mockReturnValue([command("kept"), command("staff", ["guild-0"])] as never);
@@ -531,13 +532,13 @@ describe("CommandManager registration preparation", () => {
         ]);
 
         await manager.push({ names: ["kept"] });
+        expect(client.rest.put).not.toHaveBeenCalled();
         expect(client.rest.delete).not.toHaveBeenCalled();
 
         await manager.push();
-        expect(client.rest.delete.mock.calls).toEqual([
-            [Routes.applicationCommand("app", "user-kept")],
-            [Routes.applicationCommand("app", "staff-id")]
-        ]);
+        expect(client.rest.put).toHaveBeenCalledExactlyOnceWith(Routes.applicationCommands("app"), {
+            body: [{ name: "kept", description: "d", type: 1, contexts: [0, 1, 2] }]
+        });
         expect(client.rest.post).not.toHaveBeenCalled();
         expect(client.rest.patch).not.toHaveBeenCalled();
     });
@@ -561,26 +562,27 @@ describe("CommandManager registration preparation", () => {
         );
 
         await manager.push();
-        expect(client.rest.post).toHaveBeenCalledExactlyOnceWith(Routes.applicationCommands("app"), {
-            body: { name: "kept", description: "d", type: 1 }
+        expect(client.rest.put).toHaveBeenCalledExactlyOnceWith(Routes.applicationCommands("app"), {
+            body: [{ name: "kept", description: "d", type: 1, contexts: [0, 1, 2] }]
         });
-        expect(client.rest.delete.mock.calls).toEqual([
-            [Routes.applicationCommand("app", "disabled-id")],
-            [Routes.applicationCommand("app", "dev-id")]
-        ]);
 
-        // A guild named only by a module that cannot run is still visited and pruned
+        // A guild named only by a module that cannot run is still visited and pruned in one PUT
         await manager.pushByGuild();
-        expect(client.rest.delete).toHaveBeenLastCalledWith(Routes.applicationGuildCommand("app", "guild-3", "staff-id"));
-        expect(client.rest.post).toHaveBeenCalledOnce();
+        expect(client.rest.put).toHaveBeenLastCalledWith(Routes.applicationGuildCommands("app", "guild-3"), {
+            body: []
+        });
     });
 
-    it("patches by existing identity without replacing unchanged commands or deleting unrelated commands", async () => {
+    it("patches filtered pushes by identity without deleting unrelated commands, and bulk-PUTs unfiltered ones", async () => {
         const client = createRegistrationClient();
         const manager = new CommandManager(client as unknown as Vimcord);
         vi.spyOn(manager, "getAllAppCommands").mockReturnValue([command("changed"), command("new")] as never);
-        client.rest.get.mockResolvedValue([{ id: "same-id", name: "changed", description: "old", type: 1 }] as never);
-        await manager.pushByGuild({ guilds: ["guild-0"] });
+        client.rest.get.mockResolvedValue([
+            { id: "same-id", name: "changed", description: "old", type: 1 },
+            { id: "other-id", name: "other", description: "other", type: 1 }
+        ] as never);
+
+        await manager.pushByGuild({ guilds: ["guild-0"], names: ["changed", "new"] });
         expect(client.rest.patch).toHaveBeenCalledWith(Routes.applicationGuildCommand("app", "guild-0", "same-id"), {
             body: { name: "changed", description: "d", type: 1 }
         });
@@ -588,6 +590,14 @@ describe("CommandManager registration preparation", () => {
             body: { name: "new", description: "d", type: 1 }
         });
         expect(client.rest.put).not.toHaveBeenCalled();
+
+        await manager.pushByGuild({ guilds: ["guild-0"] });
+        expect(client.rest.put).toHaveBeenCalledExactlyOnceWith(Routes.applicationGuildCommands("app", "guild-0"), {
+            body: [
+                { name: "changed", description: "d", type: 1 },
+                { name: "new", description: "d", type: 1 }
+            ]
+        });
     });
 
     it("limits guildOnly app commands to the guild context unless the builder sets its own", () => {
@@ -611,7 +621,7 @@ describe("CommandManager registration preparation", () => {
         ).toBe(undefined);
     });
 
-    it("patches a guildOnly command published with default contexts once, then reports it unchanged", async () => {
+    it("syncs a guildOnly command published with default contexts once, then skips writes when unchanged", async () => {
         const client = createRegistrationClient();
         const manager = new CommandManager(client as unknown as Vimcord);
         const module = new SlashCommandModule({
@@ -624,13 +634,13 @@ describe("CommandManager registration preparation", () => {
         client.rest.get.mockResolvedValue([remote]);
 
         await manager.push();
-        expect(client.rest.patch).toHaveBeenCalledExactlyOnceWith(Routes.applicationCommand("app", "ban-id"), {
-            body: expect.objectContaining({ contexts: [0] })
+        expect(client.rest.put).toHaveBeenCalledExactlyOnceWith(Routes.applicationCommands("app"), {
+            body: [expect.objectContaining({ name: "ban", contexts: [0] })]
         });
 
         remote.contexts = [0];
         await manager.push();
-        expect(client.rest.patch).toHaveBeenCalledOnce();
+        expect(client.rest.put).toHaveBeenCalledOnce();
     });
 });
 

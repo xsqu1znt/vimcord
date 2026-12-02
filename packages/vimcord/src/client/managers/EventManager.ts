@@ -23,16 +23,7 @@ export class EventManager extends AbstractModuleImporter<EventModule, EventModul
 
     override clear(): void {
         this.unmount();
-        this.modules.clear();
-        this.reindex();
-    }
-
-    override get(id: string): EventModule | undefined {
-        return this.modules.get(id);
-    }
-
-    override getAll(): EventModule[] {
-        return Array.from(this.modules.values());
+        super.clear();
     }
 
     protected override reindex(): void {

@@ -2,7 +2,7 @@ import type { CLICommand } from "../types.js";
 
 import { getVimcordPackageVersion } from "@/utils/packageVersion.js";
 import { hasCLIFlag } from "../parser.js";
-import { requireCLIClient } from "./helpers.js";
+import { rejectUnknownFlags, requireCLIClient } from "./helpers.js";
 
 export function createGeneralCLICommands(): CLICommand[] {
     return [
@@ -137,14 +137,10 @@ export function createGeneralCLICommands(): CLICommand[] {
             description: "Destroys the attached client and stops the CLI.",
             usage: "/exit --confirm",
             requiresClient: false,
-            execute: async ({ cli, logger, flags }) => {
+            execute: async context => {
+                const { cli, logger, flags } = context;
                 const client = cli.getClient();
-                const unknownFlags = Array.from(flags.keys()).filter(flag => flag !== "confirm");
-                if (unknownFlags.length) {
-                    throw new Error(
-                        `Unknown flag${unknownFlags.length === 1 ? "" : "s"}: ${unknownFlags.map(flag => `--${flag}`).join(", ")}`
-                    );
-                }
+                rejectUnknownFlags(context, ["confirm"]);
                 if ((flags.get("confirm") ?? []).length) throw new Error("--confirm does not accept a value");
                 if (!hasCLIFlag(flags, "confirm")) {
                     logger.header("Exit", client);

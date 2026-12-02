@@ -124,7 +124,8 @@ function getRowIds(components: DynaSendOptions["components"] = []) {
 afterEach(() => {
     vi.restoreAllMocks();
     vi.mocked(dynaSend).mockReset();
-    uxConfig.paginator.notAParticipantMessage = "You are not allowed to use this.";
+    uxConfig.paginator.notAParticipantMessage = undefined;
+    uxConfig.collector.notAParticipantMessage = "You are not allowed to use this.";
     const messages = uxConfig.paginator.messages;
     messages.loadFailed = null;
     messages.expired = null;
@@ -522,7 +523,8 @@ describe("Paginator collection and navigation", () => {
 
         expect(loader).toHaveBeenCalledTimes(2);
         expect(loader.mock.calls.map(c => c[0])).toEqual([0, 1]);
-        expect(first.deferUpdate).toHaveBeenCalledOnce();
+        expect(first.update).toHaveBeenCalledOnce();
+        expect(first.deferUpdate).not.toHaveBeenCalled();
         expect(second.deferUpdate).toHaveBeenCalledOnce();
     });
 
@@ -574,13 +576,16 @@ describe("Paginator collection and navigation", () => {
             page: page => (page === 0 ? "Current" : slow.promise)
         });
         const { collector } = await sendPaginator(paginator);
-        collector.emit("collect", createInteraction("paginator:next"));
+        const nav = createInteraction("paginator:next");
+        collector.emit("collect", nav);
         await settle();
 
         await new Promise(r => setTimeout(r, 170));
         slow.reject(new Error("load failed"));
         await settle();
-        expect(vi.mocked(dynaSend).mock.calls.map(c => c[1].content)).toEqual(["Current", "Loading", "Current"]);
+        expect(nav.deferUpdate).not.toHaveBeenCalled();
+        expect(nav.update).toHaveBeenCalledWith(expect.objectContaining({ content: "Loading" }));
+        expect(vi.mocked(dynaSend).mock.calls.map(c => c[1].content)).toEqual(["Current", "Current"]);
     });
 
     it("lets timeout cleanup win over a pending load and suppresses paginate", async () => {
@@ -756,14 +761,16 @@ describe("Paginator loaders and API boundaries", () => {
             page: page => (page === 0 ? { containers: [new ContainerBuilder()] } : slow.promise)
         });
         const { collector } = await sendPaginator(paginator);
-        collector.emit("collect", createInteraction("paginator:next"));
+        const nav = createInteraction("paginator:next");
+        collector.emit("collect", nav);
         await settle();
 
         await new Promise(r => setTimeout(r, 170));
         slow.resolve({ containers: [loaded] });
         await settle();
-        expect(vi.mocked(dynaSend).mock.calls[1]![1].components).toContain(loading);
-        expect(vi.mocked(dynaSend).mock.calls[2]![1].components).toContain(loaded);
+        expect(nav.deferUpdate).not.toHaveBeenCalled();
+        expect((nav.update.mock.calls[0]![0] as DynaSendOptions).components).toContain(loading);
+        expect(vi.mocked(dynaSend).mock.calls[1]![1].components).toContain(loaded);
     });
 
     it("keeps generated chapter IDs unique and removes custom buttons by insertion position", async () => {
@@ -787,7 +794,7 @@ describe("Paginator loaders and API boundaries", () => {
 
 describe("Paginator acknowledgement and snapshots", () => {
     it.each(["static", "cached chapter", "chapter select", "cached chapter select", "jump submission"] as const)(
-        "waits for acknowledgement before building the destination for %s navigation",
+        "updates the destination in one update() call for fast %s navigation",
         async navigation => {
             const page = {
                 get content() {
@@ -809,18 +816,9 @@ describe("Paginator acknowledgement and snapshots", () => {
                 await p.setPage(0, 0);
             }
             vi.mocked(dynaSend).mockClear();
-            const gate = deferred<void>();
             const i = createInteraction(navigation.includes("chapter select") ? "paginator:chapter" : "paginator:next", [
                 "b"
             ]);
-            i.deferUpdate.mockImplementation(async () => {
-                await gate.promise;
-                i.deferred = true;
-            });
-            const readPage = vi.spyOn(page, "content", "get").mockImplementation(() => {
-                expect(i.deferred).toBe(true);
-                return "Destination";
-            });
             const showModal = vi.fn(async () => {});
             const opening = Object.assign(createInteraction("paginator:jump"), { showModal });
             if (navigation === "jump submission") {
@@ -833,18 +831,10 @@ describe("Paginator acknowledgement and snapshots", () => {
             }
             collector.emit("collect", navigation === "jump submission" ? opening : i);
             await settle();
-            expect(i.deferUpdate).toHaveBeenCalledOnce();
-            expect(readPage).not.toHaveBeenCalled();
-            expect(dynaSend).not.toHaveBeenCalled();
-            gate.resolve();
-            await settle();
 
-            expect(readPage).toHaveBeenCalled();
-            expect(i.update).not.toHaveBeenCalled();
-            expect(vi.mocked(dynaSend).mock.lastCall![1]).toMatchObject({
-                content: "Destination",
-                method: "edit"
-            });
+            expect(i.deferUpdate).not.toHaveBeenCalled();
+            expect(i.update).toHaveBeenCalledWith(expect.objectContaining({ content: "Destination", withResponse: true }));
+            expect(dynaSend).not.toHaveBeenCalled();
             if (navigation.startsWith("cached chapter")) expect(loader).toHaveBeenCalledOnce();
             if (navigation === "jump submission") {
                 expect(showModal).toHaveBeenCalledOnce();
@@ -996,42 +986,54 @@ describe("Paginator acknowledgement and snapshots", () => {
         expect(vi.mocked(dynaSend).mock.lastCall![1].content).toBe("A");
     });
 
-    it("defers before an asynchronous collect callback and edits only after it completes", async () => {
-        const p = new Paginator({ pages: ["A", "B"], timeout: 1000 });
-        const gate = deferred<void>();
-        const i = createInteraction("paginator:next");
-        p.on("collect", async () => {
-            expect(i.deferred).toBe(true);
-            await gate.promise;
-        });
-        const { collector } = await sendPaginator(p);
-        collector.emit("collect", i);
-        await settle();
-        expect(i.deferUpdate).toHaveBeenCalledOnce();
-        expect(dynaSend).toHaveBeenCalledTimes(1);
-        gate.resolve();
-        await settle();
-        expect(i.update).not.toHaveBeenCalled();
-        expect(dynaSend).toHaveBeenCalledTimes(2);
+    it("keeps single-update for fast collect callbacks and defers slow ones before Discord's deadline", async () => {
+        vi.useFakeTimers();
+        try {
+            const p = new Paginator({ pages: ["A", "B", "C"], timeout: 10_000 });
+            let gate = deferred<void>();
+            p.on("collect", async () => {
+                await gate.promise;
+            });
+            const { collector } = await sendPaginator(p);
+
+            const fast = createInteraction("paginator:next");
+            collector.emit("collect", fast);
+            gate.resolve();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(fast.deferUpdate).not.toHaveBeenCalled();
+            expect(fast.update).toHaveBeenCalledWith(expect.objectContaining({ content: "B", withResponse: true }));
+
+            gate = deferred<void>();
+            const slow = createInteraction("paginator:next");
+            collector.emit("collect", slow);
+            await vi.advanceTimersByTimeAsync(1_050);
+            expect(slow.deferUpdate).toHaveBeenCalledOnce();
+            expect(dynaSend).toHaveBeenCalledTimes(1);
+            gate.resolve();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(slow.update).not.toHaveBeenCalled();
+            expect(dynaSend).toHaveBeenCalledTimes(2);
+            expect(vi.mocked(dynaSend).mock.lastCall![1].content).toBe("C");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
-    it("defers lazy loads immediately but skips loading edits for a fast load", async () => {
+    it("updates fast lazy loads in one update() without deferring or showing a placeholder", async () => {
         const loading = vi.fn(() => "Loading");
         const i = createInteraction("paginator:next");
         const p = new Paginator({ timeout: 1000, onLoading: loading }).addChapter({
             label: "Pages",
             pageCount: 2,
-            page: n => {
-                if (n === 1) expect(i.deferred).toBe(true);
-                return Promise.resolve(String(n));
-            }
+            page: n => Promise.resolve(String(n))
         });
         const { collector } = await sendPaginator(p);
         collector.emit("collect", i);
         await settle();
-        expect(i.deferUpdate).toHaveBeenCalledOnce();
+        expect(i.deferUpdate).not.toHaveBeenCalled();
+        expect(i.update).toHaveBeenCalledWith(expect.objectContaining({ content: "1", withResponse: true }));
         expect(loading).not.toHaveBeenCalled();
-        expect(vi.mocked(dynaSend).mock.calls.map(c => c[1].content)).toEqual(["0", "1"]);
+        expect(vi.mocked(dynaSend).mock.calls.map(c => c[1].content)).toEqual(["0"]);
     });
 
     it("removes creation-only flags when navigating an ephemeral message through its sending webhook", async () => {

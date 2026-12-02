@@ -1,8 +1,3 @@
-/** Returns a value as an array without copying existing arrays. */
-export function forceArray<T>(value: T | T[]): T[] {
-    return Array.isArray(value) ? value : [value];
-}
-
 /**
  * Runs `task` over `items` with at most `limit` running at once.
  * @param items The items to process

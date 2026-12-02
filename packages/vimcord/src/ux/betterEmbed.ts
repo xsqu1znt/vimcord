@@ -12,7 +12,8 @@ import type {
 
 import { resolveColor } from "discord.js";
 import { dynaSend } from "./dynaSend.js";
-import { resolveEmbedColor } from "./uxConfig.js";
+import { joinLines } from "./shared.js";
+import { resolveEmbedColor, resolveUxColor } from "./uxConfig.js";
 
 /** Embed author text with an optional icon and link. */
 export interface BetterEmbedAuthor {
@@ -81,21 +82,12 @@ function isEmbedField(field: APIEmbedField | null | undefined): field is APIEmbe
     return Boolean(field);
 }
 
-function normalizeAuthor(author: string | BetterEmbedAuthor | null): BetterEmbedAuthor | null {
-    return typeof author === "string" ? { text: author } : author;
-}
-
-function normalizeTitle(title: string | BetterEmbedTitle | null): BetterEmbedTitle | null {
-    return typeof title === "string" ? { text: title } : title;
-}
-
-function normalizeFooter(footer: string | BetterEmbedFooter | null): BetterEmbedFooter | null {
-    return typeof footer === "string" ? { text: footer } : footer;
+function normalizeTextBlock<T extends { text: string }>(value: string | T | null): T | null {
+    return typeof value === "string" ? ({ text: value } as T) : value;
 }
 
 function normalizeDescription(description: BetterEmbedState["description"]): string | null {
-    // Keep empty strings as intentional blank lines while removing conditional falsey values.
-    if (Array.isArray(description)) return description.filter(line => typeof line === "string").join("\n") || null;
+    if (Array.isArray(description)) return joinLines(description) || null;
     return description;
 }
 
@@ -119,9 +111,9 @@ export class BetterEmbed {
 
     /** Creates the Discord payload directly from stored data. Setters only update data; this runs at the `toJSON()`/`send()` boundary, so a random `color` pool and `timestamp: true` resolve exactly once per serialization, not once per setter call. */
     toJSON(): APIEmbed {
-        const author = normalizeAuthor(this.data.author);
-        const title = normalizeTitle(this.data.title);
-        const footer = normalizeFooter(this.data.footer);
+        const author = normalizeTextBlock(this.data.author);
+        const title = normalizeTextBlock(this.data.title);
+        const footer = normalizeTextBlock(this.data.footer);
         const description = normalizeDescription(this.data.description);
         const embed: APIEmbed = {};
 
@@ -153,7 +145,7 @@ export class BetterEmbed {
         if (this.data.imageUrl) embed.image = { url: this.data.imageUrl };
 
         // --- Metadata ---
-        const color = this.resolveColor();
+        const color = resolveUxColor(this.data.color);
         if (color !== null) embed.color = resolveColor(color);
 
         const timestamp = this.data.timestamp;
@@ -168,13 +160,6 @@ export class BetterEmbed {
 
         if (validFields.length) embed.fields = validFields.map(field => ({ ...field }));
         return embed;
-    }
-
-    private resolveColor(): ColorResolvable | null {
-        if (this.data.color === null) return null;
-        if (!Array.isArray(this.data.color)) return this.data.color;
-        if (!this.data.color.length) return null;
-        return this.data.color[Math.floor(Math.random() * this.data.color.length)] ?? null;
     }
 
     /**

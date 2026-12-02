@@ -14,7 +14,14 @@ import type {
     SendHandler,
     TriggeredMessage
 } from "./dynaSend.js";
-import type { InferredSendOptions, OnResolve, ParticipantSendArgs, ParticipantsOption, TimingOptions } from "./shared.js";
+import type {
+    DeferGuard,
+    InferredSendOptions,
+    OnResolve,
+    ParticipantSendArgs,
+    ParticipantsOption,
+    TimingOptions
+} from "./shared.js";
 
 import {
     ActionRowBuilder,
@@ -23,10 +30,8 @@ import {
     ButtonBuilder,
     ButtonStyle,
     ContainerBuilder,
-    EmbedBuilder,
     Message,
     MessageFlags,
-    MessageFlagsBitField,
     StringSelectMenuBuilder,
     StringSelectMenuOptionBuilder,
     TextInputStyle
@@ -35,8 +40,8 @@ import { BetterCollector } from "./betterCollector.js";
 import { BetterContainer } from "./BetterContainer.js";
 import { BetterEmbed } from "./betterEmbed.js";
 import { BetterModal } from "./betterModal.js";
-import { addMessageFlag, dynaSend, toSendableComponents } from "./dynaSend.js";
-import { assertTargetHasTrigger, handleResolveAction, isMessageGone, resolveTiming } from "./shared.js";
+import { addMessageFlag, chunkIntoRows, dynaSend, stripEditFlags, toSendableComponents } from "./dynaSend.js";
+import { assertTargetHasTrigger, handleResolveAction, isMessageGone, resolveTiming, startDeferGuard } from "./shared.js";
 import { uxConfig } from "./uxConfig.js";
 
 type NavButtonId = "first" | "back" | "jump" | "next" | "last";
@@ -45,7 +50,6 @@ type PaginatorResponseInteraction = MessageComponentInteraction | ModalSubmitInt
 type PageFile = NonNullable<BaseMessageOptions["files"]>[number];
 type SinglePageResolvable = string | EmbedResolvable | BetterEmbed | BetterContainer | ContainerBuilder | AttachmentBuilder;
 
-export type PaginatorTimingOptions = TimingOptions;
 export type PaginatorAction = NavButtonId | "chapter" | "set";
 export type PaginatorNav = "short" | "long";
 
@@ -184,7 +188,7 @@ export interface PaginatorBaseOptions {
 }
 
 /** Paginator pages, navigation, timing, and cleanup. */
-export type PaginatorOptions = PaginatorBaseOptions & PaginatorTimingOptions;
+export type PaginatorOptions = PaginatorBaseOptions & TimingOptions;
 
 interface StaticChapterSource {
     kind: "static";
@@ -282,33 +286,10 @@ function getNavButtonIds(nav: PaginatorNav, jump: boolean): NavButtonId[] {
     return ids;
 }
 
-function isStaticPlainObject(value: unknown): boolean {
-    if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
-    for (const key of Object.keys(value)) {
-        const desc = Object.getOwnPropertyDescriptor(value, key);
-        if (!desc || !("value" in desc)) return false;
-        if (key === "files" && Array.isArray(desc.value) && desc.value.length) return false;
-    }
-    return true;
-}
-
-function isStaticEmbed(value: unknown): boolean {
-    return value instanceof EmbedBuilder || value instanceof BetterEmbed || isStaticPlainObject(value);
-}
-
-function isStaticPage(page: PageResolvable | undefined): boolean {
-    if (!page || page instanceof AttachmentBuilder) return false;
-    if (
-        typeof page === "string" ||
-        page instanceof EmbedBuilder ||
-        page instanceof BetterEmbed ||
-        page instanceof ContainerBuilder ||
-        page instanceof BetterContainer
-    ) {
-        return true;
-    }
-    if (Array.isArray(page)) return page.every(isStaticEmbed);
-    return isStaticPlainObject(page);
+function hasPageFiles(page: PageResolvable, sendOptions?: DynaSendOptions): boolean {
+    if (sendOptions?.files?.length) return true;
+    if (page instanceof AttachmentBuilder) return true;
+    return isPageObject(page) && Boolean(page.files?.length);
 }
 
 function isPageObject(page: PageResolvable): page is OrdinaryPaginatorPage | ComponentsV2PaginatorPage {
@@ -503,14 +484,6 @@ export class Paginator {
         return source.kind === "pageLoader" || (source.kind === "chapterLoader" && source.pages === null);
     }
 
-    // Static pages without getters or file uploads need no user code or upload prep before acknowledging the click.
-    private canUpdateImmediately(index: PageIndex): boolean {
-        if (this.state.sendOptions?.files?.length) return false;
-        const source = this.getChapter(index.chapter).source;
-        if (source.kind === "pageLoader" || !source.pages) return false;
-        return isStaticPage(source.pages[index.nested]);
-    }
-
     private async resolveDestination(chapterIndex: number, nestedIndex: number): Promise<PageIndex> {
         if (!this.chapters.length) throw new Error("[Paginator] Cannot set a page without any chapters");
         const chapter = wrapIndex(chapterIndex, this.chapters.length - 1);
@@ -548,10 +521,7 @@ export class Paginator {
         const maxRows = this.chapters.length > 1 ? 4 : 5;
         if (buttons.length > maxRows * 5)
             throw new Error(`[Paginator] Navigation cannot contain more than ${maxRows * 5} buttons`);
-        for (let index = 0; index < buttons.length; index += 5)
-            rows.push(
-                new ActionRowBuilder<MessageActionRowComponentBuilder>().setComponents(buttons.slice(index, index + 5))
-            );
+        rows.push(...chunkIntoRows(buttons));
         return rows;
     }
 
@@ -611,13 +581,7 @@ export class Paginator {
             components: data.components,
             files: data.files,
             allowedMentions: data.allowedMentions,
-            flags:
-                data.flags === undefined
-                    ? undefined
-                    : new MessageFlagsBitField(data.flags as never).remove(
-                          MessageFlags.Ephemeral,
-                          MessageFlags.SuppressNotifications
-                      ).bitfield
+            flags: stripEditFlags(data.flags)
         };
         if (interaction && !hasResponded(interaction) && canUpdateInteraction(interaction)) {
             const response = await (interaction as MessageComponentInteraction).update({
@@ -627,17 +591,23 @@ export class Paginator {
             this.state.message = response.resource?.message ?? message;
             return this.state.message;
         }
+        const { deleteAfter: _deleteAfter, ...editData } = data;
         this.state.message = this.state.interaction
             ? await this.state.interaction.webhook.editMessage(message.id, editOptions)
             : await dynaSend(message, {
-                  ...data,
+                  ...editData,
                   method: "edit"
               });
         return this.state.message;
     }
 
     // Only slow loads need a placeholder. The load starts immediately, and errors remain observable by the caller.
-    private async showLoading(pending: Promise<unknown>, index: PageIndex): Promise<boolean> {
+    private async showLoading(
+        pending: Promise<unknown>,
+        index: PageIndex,
+        interaction?: PaginatorResponseInteraction,
+        guard?: DeferGuard
+    ): Promise<boolean> {
         if (!this.isLazyDestination(index) || !this.options.onLoading) return false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -651,7 +621,9 @@ export class Paginator {
             const placeholder = await this.options.onLoading(index);
             if (!placeholder || !this.state.active) return false;
             this.validatePageFormat(placeholder);
-            await this.editPage(placeholder);
+            if (hasPageFiles(placeholder, this.state.sendOptions)) await guard?.deferNow();
+            else await guard?.settle();
+            await this.editPage(placeholder, this.state.index, interaction);
             return true;
         } finally {
             if (timer) clearTimeout(timer);
@@ -688,25 +660,12 @@ export class Paginator {
         if (
             interaction &&
             !hasResponded(interaction) &&
-            (!this.state.active ||
-                this.navigationBusy ||
-                !canUpdateInteraction(interaction) ||
-                !this.canUpdateImmediately(requested))
+            (!this.state.active || this.navigationBusy || !canUpdateInteraction(interaction))
         ) {
             await interaction.deferUpdate().catch(() => {});
         }
-        if (!this.state.active || this.navigationBusy) return;
-
         const previous = { ...this.state.index };
-        this.navigationBusy = true;
-        const operation = this.performNavigation(previous, resolveDestination, requested, action, interaction);
-        this.navigationPromise = operation;
-        try {
-            await operation;
-        } finally {
-            this.navigationBusy = false;
-            if (this.navigationPromise === operation) this.navigationPromise = null;
-        }
+        await this.runExclusive(() => this.performNavigation(previous, resolveDestination, requested, action, interaction));
     }
 
     private async performNavigation(
@@ -718,14 +677,16 @@ export class Paginator {
     ): Promise<void> {
         const previousPage = this.getCurrentPage();
         let placeholderShown = false;
+        const guard = startDeferGuard(interaction);
         try {
             const pending = resolveDestination().then(async destination =>
                 previous.chapter === destination.chapter && previous.nested === destination.nested
                     ? null
                     : await this.loadPage(destination)
             );
-            placeholderShown = await this.showLoading(pending, requested);
+            placeholderShown = await this.showLoading(pending, requested, interaction, guard);
             const loaded = await pending;
+            await guard.settle();
             if (!loaded) {
                 if (placeholderShown && this.state.active) await this.editPage(previousPage);
                 if (interaction && !hasResponded(interaction)) await interaction.deferUpdate().catch(() => {});
@@ -736,12 +697,15 @@ export class Paginator {
                 return;
             }
             const { page, index: destination } = loaded;
+            // File attachments may stream slowly during payload prep, so acknowledge before uploading them.
+            if (hasPageFiles(page, this.state.sendOptions)) await guard.deferNow();
             await this.editPage(page, destination, interaction);
             if (!this.state.active) return;
             this.state.currentPage = page;
             this.state.index = destination;
             await this.emit("paginate", { previous, destination: { ...destination }, action, page });
         } catch (error) {
+            await guard.settle();
             console.error("[Paginator] Navigation failed:", error);
             if (placeholderShown && this.state.active) await this.editPage(previousPage).catch(() => {});
             if (interaction) await this.respond(interaction, uxConfig.paginator.messages.loadFailed);
@@ -783,18 +747,24 @@ export class Paginator {
         const listeners = this.componentListeners.filter(l => l.customId === i.customId);
         const navigation = this.navHandlers[i.customId];
 
-        // Other code runs before navigation can update the message, so a navigation click is acknowledged first.
-        const observed = this.listeners.collect.length > 0 || listeners.length > 0;
-        const acknowledge = listeners.some(l => l.deferUpdate) || (isNavigationInteraction(i.customId) && observed);
-        if (acknowledge && !hasResponded(i)) await i.deferUpdate().catch(() => {});
+        if (listeners.some(l => l.deferUpdate) && !hasResponded(i)) await i.deferUpdate().catch(() => {});
 
-        await this.emit("collect", i, this.getCurrentPage(), { ...this.state.index });
-        for (const listener of listeners) {
-            try {
-                await listener.fn(i);
-            } catch (error) {
-                console.error("[Paginator] Component listener error:", error);
+        // Guard slow observers before Discord's 3s deadline while letting fast ones keep the single-update path.
+        const guard =
+            isNavigationInteraction(i.customId) && (this.listeners.collect.length > 0 || listeners.length > 0)
+                ? startDeferGuard(i)
+                : undefined;
+        try {
+            await this.emit("collect", i, this.getCurrentPage(), { ...this.state.index });
+            for (const listener of listeners) {
+                try {
+                    await listener.fn(i);
+                } catch (error) {
+                    console.error("[Paginator] Component listener error:", error);
+                }
             }
+        } finally {
+            await guard?.settle();
         }
         await navigation?.(i);
     }
@@ -809,7 +779,10 @@ export class Paginator {
             interaction: this.state.interaction,
             ...createCollectorTiming(this.options),
             onResolve: "keep",
-            notAParticipantMessage: uxConfig.paginator.notAParticipantMessage
+            notAParticipantMessage:
+                uxConfig.paginator.notAParticipantMessage === undefined
+                    ? uxConfig.collector.notAParticipantMessage
+                    : uxConfig.paginator.notAParticipantMessage
         });
         this.collector = collector;
         collector.on(i => this.handleClick(i));
@@ -836,7 +809,7 @@ export class Paginator {
             maxLength: String(pageCount).length,
             required: true
         });
-        const result = await modal.showAndAwait(interaction, { timeout: config.timeout });
+        const result = await modal.showAndAwait(interaction, { timeout: config.timeout ?? uxConfig.modal.timeout });
         if (!result) return;
         if (!this.state.active) {
             await this.respond(result.interaction, uxConfig.paginator.messages.expired);

@@ -13,11 +13,10 @@ import { ActionRowBuilder, BaseInteraction, ButtonBuilder, ButtonStyle, Componen
 import { BetterCollector } from "./betterCollector.js";
 import { BetterEmbed } from "./betterEmbed.js";
 import { dynaSend } from "./dynaSend.js";
-import { assertTargetHasTrigger, handleResolveAction, isMessageGone, resolveTiming } from "./shared.js";
+import { assertTargetHasTrigger, handleResolveAction, isMessageGone, resolveTiming, startDeferGuard } from "./shared.js";
 import { uxConfig } from "./uxConfig.js";
 
 export type PromptButtonResolvable = ButtonBuilder | ((button: ButtonBuilder) => ButtonBuilder);
-export type PromptTimingOptions = TimingOptions;
 
 /** How a button prompt was answered. `"timeout"` also covers a collector stopped externally with no user decision. */
 export type PromptStatus = "confirmed" | "rejected" | "custom" | "timeout";
@@ -48,7 +47,7 @@ export interface PromptMessageBaseOptions extends PromptSendFields {
 }
 
 /** Prompt content, delivery, participants, decision buttons, timing, and cleanup. */
-export type PromptMessageOptions = PromptMessageBaseOptions & PromptTimingOptions;
+export type PromptMessageOptions = PromptMessageBaseOptions & TimingOptions;
 
 /** Result returned by a button-based confirmation prompt. */
 export interface PromptMessageResult {
@@ -240,12 +239,13 @@ export async function promptMessage(handler: SendHandler, options: PromptMessage
     if (typeof onResolve === "function") {
         const pending = onResolve(context);
         if (pending instanceof Promise) {
-            // Acknowledge slow async resolution callbacks in parallel so Discord's 3-second deadline never expires.
-            const defer =
-                pressedInteraction && !pressedInteraction.replied && !pressedInteraction.deferred
-                    ? pressedInteraction.deferUpdate().catch(() => {})
-                    : undefined;
-            [result] = await Promise.all([pending, defer]);
+            // Only defer if the callback approaches Discord's deadline, so fast async work still finishes in one update().
+            const guard = startDeferGuard(pressedInteraction);
+            try {
+                result = await pending;
+            } finally {
+                await guard.settle();
+            }
         } else {
             result = pending;
         }

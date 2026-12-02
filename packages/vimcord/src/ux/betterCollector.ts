@@ -16,8 +16,6 @@ export interface CollectorResolveContext {
     reason: string;
 }
 
-export type CollectorTimingOptions = TimingOptions;
-
 /** Options for configuring the BetterCollector behavior. */
 interface BetterCollectorBaseOptions {
     /** Users allowed to click; [] permits nobody and "anyone" permits everyone. @default inferred from message trigger */

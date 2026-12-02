@@ -231,3 +231,53 @@ export async function handleResolveAction(
     }
     return interaction ? interaction.webhook.editMessage(message.id, data) : message.edit(data);
 }
+
+// --- Text & Delayed Acknowledgement ---
+/** A text line or a falsey conditional value that should be omitted. */
+export type ConditionalLine = string | false | 0 | 0n | null | undefined;
+
+/** Joins lines with newlines, dropping conditional falsey values while keeping empty strings as blank lines. */
+export function joinLines(text: ConditionalLine | ConditionalLine[]): string {
+    const lines = Array.isArray(text) ? text : [text];
+    return lines.filter(line => typeof line === "string").join("\n");
+}
+
+/** Safety margin before Discord's 3-second interaction deadline to fall back to `deferUpdate()`. */
+export const SAFETY_DEFER_MS = 1_000;
+
+export interface DeferGuard {
+    /** Cancels the timer and waits for any in-flight `deferUpdate()` to settle before updating/editing. */
+    settle(): Promise<void>;
+    /** Runs `deferUpdate()` immediately if not already responded or deferring. */
+    deferNow(): Promise<void>;
+}
+
+/**
+ * Arms a timer that calls `deferUpdate()` if an unacknowledged interaction is still waiting after `delayMs`.
+ * Fast work completes without a separate `deferUpdate()` call so the caller can finish in one `update()`.
+ */
+export function startDeferGuard(
+    interaction: { replied: boolean; deferred: boolean; deferUpdate(): Promise<unknown> } | undefined,
+    delayMs = SAFETY_DEFER_MS
+): DeferGuard {
+    let deferring: Promise<unknown> | undefined;
+    const deferNow = (): Promise<void> => {
+        if (!interaction || interaction.replied || interaction.deferred) return Promise.resolve();
+        deferring ??= interaction.deferUpdate().catch(() => {});
+        return deferring.then(() => {});
+    };
+
+    const timer =
+        interaction && !interaction.replied && !interaction.deferred
+            ? setTimeout(() => void deferNow(), delayMs)
+            : undefined;
+    timer?.unref?.();
+
+    return {
+        deferNow,
+        async settle(): Promise<void> {
+            if (timer) clearTimeout(timer);
+            if (deferring) await deferring;
+        }
+    };
+}

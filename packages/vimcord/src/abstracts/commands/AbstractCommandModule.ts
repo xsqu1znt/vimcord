@@ -49,23 +49,29 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
 > {
     /** Command kind used for dispatch. */
     abstract readonly type: T;
-    protected directExecution = false;
     /** Defers the interaction before the handler runs. */
     readonly deferReply?: CommandDeferReply;
     /** Guild, bot-permission, and access rules; `undefined` when there are none, so commands can skip the test. */
     protected readonly restrictions: CommandRestrictions | undefined;
     protected readonly allowBots: boolean | undefined;
+    /** Precomputed restriction entries keyed by canonical subcommand path, for routed commands. */
+    protected readonly subcommandRestrictions = new Map<
+        string,
+        { allowBots?: boolean; restrictions?: CommandRestrictions }
+    >();
     /** Callbacks for invocation gates, blocks, and errors. */
-    override readonly hooks: CommandModuleHooks<T>;
+    declare readonly hooks: CommandModuleHooks<T>;
     /** Short description displayed to users or in discovery. */
     readonly description?: string;
     /** Project-defined display and categorization fields. */
-    override readonly metadata: CommandModuleMetadata;
+    declare readonly metadata: CommandModuleMetadata;
 
     constructor(
         options: CommandModuleBaseOptions<T> & {
             /** Whether to require a guild for the handler. */
             guildOnly?: boolean;
+            /** Defers the interaction before the handler runs. */
+            deferReply?: CommandDeferReply;
             /** Runs the module or command handler. */
             execute(ctx: CommandModuleContext<T>): unknown;
         }
@@ -79,11 +85,10 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
         });
 
         warnUnrecognizedAccessKeys(this.name, options.access);
+        this.deferReply = options.deferReply;
         this.description = options.description;
         this.restrictions = pickRestrictions(options);
         this.allowBots = options.allowBots;
-        this.hooks = options.hooks ?? {};
-        this.metadata = options.metadata ?? {};
     }
 
     /** Dispatches a matched command, logging its fixed timings when enabled. */
@@ -92,58 +97,22 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
         const startedAt = logging ? performance.now() : undefined;
         const recognizedAt = logging ? Date.now() : undefined;
 
-        // --- Run optional module stages ---
-        if (
-            !this.canExecuteDirectly() ||
-            !this.enabled ||
-            !this.client ||
-            (this.requiresReady && !this.client.isReady()) ||
-            this.client.logger.options.verbose ||
-            this.restrictions ||
-            this.singleInvocation ||
-            this.environment !== "both" ||
-            ("author" in args[0] ? args[0].author : args[0].user).bot ||
-            this.getHook("before")
-        ) {
-            const complete = logging
-                ? (result: ModuleRunResult): boolean => {
-                      if (result.executed)
-                          this.logUsage(
-                              args[0],
-                              startedAt,
-                              recognizedAt,
-                              result.executionTiming?.startedAt,
-                              result.executionTiming?.durationMs,
-                              result.error
-                          );
-                      return true;
+        const complete = logging
+            ? (result: ModuleRunResult): boolean => {
+                  if (result.executed) {
+                      this.logUsage(
+                          args[0],
+                          startedAt,
+                          recognizedAt,
+                          result.executionTiming?.startedAt,
+                          result.executionTiming?.durationMs,
+                          result.error
+                      );
                   }
-                : MATCHED_COMMAND;
-            return this.invoke(args, complete, logging);
-        }
-
-        // --- Call the handler directly ---
-        const ctx = this.createModuleCTX(args);
-        const executionStartedAt = logging ? performance.now() : undefined;
-        const finish = logging
-            ? (): boolean => {
-                  const durationMs = executionStartedAt === undefined ? undefined : performance.now() - executionStartedAt;
-                  this.logUsage(args[0], startedAt, recognizedAt, executionStartedAt, durationMs);
                   return true;
               }
             : MATCHED_COMMAND;
-        const failed = (error: unknown): Promise<boolean> => {
-            const durationMs = executionStartedAt === undefined ? undefined : performance.now() - executionStartedAt;
-            return this.handleError(this.createHookCTX(ctx, args), error as Error).then(() => {
-                if (logging) this.logUsage(args[0], startedAt, recognizedAt, executionStartedAt, durationMs, error as Error);
-                return true;
-            });
-        };
-        try {
-            return Promise.resolve(this.execute(ctx)).then(finish, failed);
-        } catch (error) {
-            return failed(error);
-        }
+        return this.invoke(args, complete, logging);
     }
 
     /** Builds the final log entry directly, without an intermediate invocation result for direct handlers. */
@@ -169,10 +138,6 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
             timings,
             failed: Boolean(error)
         });
-    }
-
-    protected canExecuteDirectly(): boolean {
-        return this.directExecution && !this.deferReply;
     }
 
     protected deferInteraction(ctx: CommandModuleContext<T>, deferReply = this.deferReply): void | Promise<void> {
@@ -238,11 +203,18 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
         }
     }
 
+    /** Precomputes subcommand restrictions once during construction. */
+    protected indexSubcommandRestrictions(subcommands: Iterable<[string, CommandRestrictions]>): void {
+        for (const [path, sub] of subcommands) {
+            this.subcommandRestrictions.set(path, { allowBots: sub.allowBots, restrictions: pickRestrictions(sub) });
+        }
+    }
+
     /** Precomputed restriction entry for the matched subcommand, for commands that have them. */
     protected getSubcommand(
-        _ctx: CommandModuleHookContext<T>
+        ctx: CommandModuleHookContext<T>
     ): { allowBots?: boolean; restrictions?: CommandRestrictions } | undefined {
-        return undefined;
+        return "subcommand" in ctx && ctx.subcommand ? this.subcommandRestrictions.get(ctx.subcommand) : undefined;
     }
 
     /** The subcommand path that matched nothing, when the invocation has nowhere to go. */

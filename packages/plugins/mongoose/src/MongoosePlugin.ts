@@ -225,8 +225,19 @@ export class MongoosePlugin extends VimcordPlugin {
             throw new MongoosePluginError("Cannot run migrations: MongoDB is not connected");
         }
         const records = db.collection<MigrationRecord>("_migrations");
+        const completed = new Set(
+            (
+                await records
+                    .find(
+                        { _id: { $in: [...this.migrations.keys()] }, ranAt: { $exists: true } },
+                        { projection: { _id: 1 }, readPreference: "primary" }
+                    )
+                    .toArray()
+            ).map(record => record._id)
+        );
 
         for (const [id, run] of this.migrations) {
+            if (completed.has(id)) continue;
             try {
                 await this.runMigration(records, id, run);
             } catch (error) {

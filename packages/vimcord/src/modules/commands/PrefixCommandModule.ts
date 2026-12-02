@@ -6,10 +6,9 @@ import type {
     ResolvedPrefixSubcommand
 } from "@/abstracts/index.js";
 import type { Vimcord } from "@/client/index.js";
-import type { CommandRestrictions } from "@/commands/commandPermissions.js";
 
 import { AbstractCommandModule, CommandModuleType } from "@/abstracts/index.js";
-import { pickRestrictions, warnUnrecognizedAccessKeys } from "@/commands/commandPermissions.js";
+import { warnUnrecognizedAccessKeys } from "@/commands/commandPermissions.js";
 import { ModuleError } from "@/errors/ModuleError.js";
 
 const WHITESPACE = /\s+/;
@@ -54,7 +53,6 @@ export class PrefixCommandModule extends AbstractCommandModule<CommandModuleType
     readonly subcommands: Map<string, ResolvedPrefixSubcommand>;
 
     private readonly subcommandNames: Map<string, string>;
-    private readonly subcommandRestrictions = new Map<string, { allowBots?: boolean; restrictions?: CommandRestrictions }>();
     private readonly hasParentHandler: boolean;
 
     constructor(options: PrefixCommandModuleOptions) {
@@ -70,26 +68,12 @@ export class PrefixCommandModule extends AbstractCommandModule<CommandModuleType
         this.aliases = options.aliases?.map(alias => alias.toLowerCase()) ?? [];
         this.subcommands = subcommands;
         this.subcommandNames = names;
-        let hasRestrictedSubcommand = false;
-        for (const [name, sub] of subcommands) {
-            const restrictions = pickRestrictions(sub);
-            if (restrictions) hasRestrictedSubcommand = true;
-            this.subcommandRestrictions.set(name, { allowBots: sub.allowBots, restrictions });
-        }
+        this.indexSubcommandRestrictions(subcommands);
         this.hasParentHandler = Boolean(execute);
-        // The direct path can't test a subcommand's restrictions or report an unmatched token.
-        this.directExecution =
-            new.target === PrefixCommandModule && Boolean(this.name) && this.hasParentHandler && !hasRestrictedSubcommand;
     }
 
     protected override validate(): boolean {
         return Boolean(this.name);
-    }
-
-    protected override getSubcommand(
-        ctx: CommandModuleHookContext<CommandModuleType.Prefix>
-    ): { allowBots?: boolean; restrictions?: CommandRestrictions } | undefined {
-        return ctx.subcommand ? this.subcommandRestrictions.get(ctx.subcommand) : undefined;
     }
 
     protected override findUnknownRoute(ctx: CommandModuleHookContext<CommandModuleType.Prefix>): string | undefined {

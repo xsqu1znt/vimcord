@@ -37,8 +37,8 @@ export interface UxPaginatorJumpModalConfig {
     description: string;
     /** Page input placeholder. @default "Page number" */
     placeholder: string;
-    /** Milliseconds to wait for a page submission. @default 60_000 */
-    timeout: number;
+    /** Milliseconds to wait for a page submission. @default inherits ux.modal.timeout */
+    timeout?: number;
     /** Ephemeral rejection supporting $MAX_PAGE. @default "Enter a page number between 1 and $MAX_PAGE." */
     invalidPageMessage: string;
 }
@@ -64,8 +64,8 @@ export interface UxConfig {
     paginator: {
         /** Cleanup when a paginator ends. @default "disable" */
         onResolve: ResolveAction;
-        /** Rejection for non-participants; null acknowledges silently. @default "You are not allowed to use this." */
-        notAParticipantMessage: string | null;
+        /** Rejection for non-participants; null acknowledges silently. @default inherits ux.collector.notAParticipantMessage */
+        notAParticipantMessage?: string | null;
         /** Page-jump modal defaults. */
         jumpModal: UxPaginatorJumpModalConfig;
         /** Optional paginator status responses. `null` acknowledges silently. */
@@ -151,13 +151,11 @@ function createDefaultUxConfig(): UxConfig {
         },
         paginator: {
             onResolve: "disable",
-            notAParticipantMessage: "You are not allowed to use this.",
             jumpModal: {
                 title: "Jump to Page",
                 label: "Page number",
                 description: "Enter a page number between 1 and $MAX_PAGE.",
                 placeholder: "Page number",
-                timeout: 60_000,
                 invalidPageMessage: "Enter a page number between 1 and $MAX_PAGE."
             },
             messages: {
