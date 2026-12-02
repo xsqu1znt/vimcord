@@ -1,7 +1,7 @@
 {
     "name": "@vimcord/plugin-mongoose",
     "version": "1.4.2",
-    "description": "",
+    "description": "Opinionated Mongoose plugin for Vimcord with inferred schemas, lean reads, caching, transactions, and migrations.",
     "author": "xsqu1znt",
     "license": "MIT",
     "repository": {

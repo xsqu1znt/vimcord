@@ -50,9 +50,9 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } });
 | --- | --- |
 | `fetch(filter?, options?)` | First match or null; `required: true` throws `DocumentNotFoundError` instead, a `MongoosePluginError` carrying `collection` and `filter` |
 | `fetchAll(filter?, options?)` | All matches |
-| `fetchLatest(filter, options?)` | First match by `options.sort`, else newest by `createdAt`, or null |
+| `fetchLatest(filter?, options?)` | First match by `options.sort`, else newest by `createdAt`, or null; `required: true` throws `DocumentNotFoundError` |
 | `count(filter?, options?)` | Matching document count; unfiltered and session-less, a metadata estimate |
-| `exists(filter, options?)` | Boolean |
+| `exists(filter, options?)` | Boolean; on a cached builder, returns `true` directly from a warm cache hit |
 | `distinct(path, filter?, options?)` | Inferred distinct values, including dotted paths and array elements |
 | `create(docOrDocs, options?)` | Hydrated document or array; save validation and middleware |
 | `insertMany(docs, { ordered?, session?, limit? })` | Hydrated array; validation and insertMany middleware, no save middleware |
@@ -104,7 +104,7 @@ try {
 | `ttl` | Entry lifetime in milliseconds | Required |
 | `maxEntries` | Retained documents; oldest insertion evicted first | `1000` |
 
-Set schema options to `{ cache: { key: "userId", ttl: 60_000 } }` to opt in. Only full lean `fetch({ userId })` reads without other meaningful options are cached. Projections, active sessions, populate, sort, lean option objects, and other query options bypass caching. Explicit session null can use the cache. Missing documents are not cached.
+Set schema options to `{ cache: { key: "userId", ttl: 60_000 } }` to opt in. Only full lean `fetch({ userId })` reads without other meaningful options are cached; `exists({ userId })` also returns `true` immediately from a warm cache hit (misses still query MongoDB). Projections, active sessions, populate, sort, lean option objects, and other query options bypass caching. Explicit session null can use the cache. Missing documents are not cached. Destroying the owning `Vimcord` client clears the cache and detaches the compiled model so a recreated client starts clean.
 
 Plain objects and arrays freeze once on insertion, so a cached document is shared and frozen: copy the parts you change instead (`{ ...user, points: user.points + 1 }`). On a cached builder, lean `fetch` results are typed with readonly top-level fields, which still assign to `InferDoc`; nested objects and arrays are frozen too but keep mutable types. Date, ObjectId, Decimal128, and Buffer instances remain unfrozen. An unreferenced timer removes expired entries. Matching concurrent reads share work. Builder writes invalidate completed and pending reads, including failed or ambiguous writes; in-progress callers may receive an earlier result but cannot repopulate invalidated entries.
 

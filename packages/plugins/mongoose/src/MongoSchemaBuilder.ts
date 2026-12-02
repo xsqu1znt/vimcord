@@ -188,6 +188,18 @@ function preservesCacheKey(update: unknown, key: string): boolean {
     });
 }
 
+function isCacheableOptions(options: Record<string, unknown> | undefined): boolean {
+    if (!options) return true;
+    for (const key in options) {
+        const value = options[key];
+        if (value === undefined) continue;
+        if (key === "lean" && value === true) continue;
+        if (key === "session" && value === null) continue;
+        return false;
+    }
+    return true;
+}
+
 /** Freezes plain objects and arrays in place, leaving class instances such as ObjectId, Date, Decimal128, and Buffer untouched. Freezing those reaches their internal typed arrays and throws. */
 function deepFreeze<T>(value: T): T {
     if (Array.isArray(value)) {
@@ -250,13 +262,23 @@ export class MongoSchemaBuilder<
         return schema as BuilderSchema<Def, Opts>;
     }
 
+    private readonly handleClientDestroy = (destroyed: Vimcord): void => {
+        if (this.client !== destroyed) return;
+        this.client = null;
+        this.plugin = null;
+        this.compiledModel = null;
+        this.clearCache();
+    };
+
     private getClient(): Vimcord {
-        const client = this.client ?? Vimcord.getInstance();
+        if (this.client) return this.client;
+        const client = Vimcord.getInstance();
         if (!client) {
             throw new MongoosePluginError("Vimcord client does not exist");
         }
 
         this.client = client;
+        Vimcord.$events.once("destroy", this.handleClientDestroy);
 
         return client;
     }
@@ -308,8 +330,12 @@ export class MongoSchemaBuilder<
         const cache = this.options.cache;
         if (!cache || !isPlainObject(filter)) return undefined;
 
-        const keys = Reflect.ownKeys(filter);
-        if (keys.length !== 1 || keys[0] !== cache.key) return undefined;
+        let found = false;
+        for (const key in filter) {
+            if (key !== cache.key) return undefined;
+            found = true;
+        }
+        if (!found) return undefined;
 
         const value = filter[cache.key];
         return isCacheKeyValue(value) ? String(value) : undefined;
@@ -480,7 +506,15 @@ export class MongoSchemaBuilder<
      */
     async exists(filter: QueryFilter<LeanDoc<Def, Opts>>, options?: QueryOptions<LeanDoc<Def, Opts>>): Promise<boolean> {
         const model = this.model;
-        return !!(await model.exists(filter).setOptions(this.resolveOptions(options)));
+        const resolvedOptions = this.resolveOptions(options);
+        if (this.options.cache && isCacheableOptions(resolvedOptions as Record<string, unknown>)) {
+            const cacheKey = this.getCacheKey(filter);
+            if (cacheKey !== undefined) {
+                const entry = this.cacheEntries.get(cacheKey);
+                if (entry && entry.expiresAt > Date.now()) return true;
+            }
+        }
+        return !!(await model.exists(filter).setOptions(resolvedOptions));
     }
 
     /**
@@ -722,19 +756,32 @@ export class MongoSchemaBuilder<
         }
     ): Promise<FetchDoc<Def, Opts, Options> | null> {
         const model = this.model;
-        const { required = false, ...queryOptions } = (options ?? {}) as QueryOptions<LeanDoc<Def, Opts>> & {
-            required?: boolean;
-        };
+        const cache = this.options.cache;
+        if (cache && !options && !sessionContext.getStore()?.session) {
+            const cacheKey = this.getCacheKey(filter);
+            const result =
+                cacheKey === undefined
+                    ? await model.findOne(filter, null, { lean: true })
+                    : await this.readCached(cacheKey, cache.ttl, () => model.findOne(filter, null, { lean: true }).exec());
+            return result as FetchDoc<Def, Opts, Options> | null;
+        }
+
+        const required = options?.required === true;
+        let queryOptions: QueryOptions<LeanDoc<Def, Opts>> | undefined;
+        if (options) {
+            if (Object.hasOwn(options, "required")) {
+                const { required: _required, ...rest } = options as QueryOptions<LeanDoc<Def, Opts>> & {
+                    required?: boolean;
+                };
+                queryOptions = rest;
+            } else {
+                queryOptions = options;
+            }
+        }
         const resolvedOptions = this.resolveOptions(queryOptions);
         const lean = resolvedOptions.lean ?? true;
-        const cache = this.options.cache;
         const cacheKey =
-            cache &&
-            lean === true &&
-            Object.entries(resolvedOptions).every(
-                ([key, value]) =>
-                    value === undefined || (key === "lean" && value === true) || (key === "session" && value === null)
-            )
+            cache && lean === true && isCacheableOptions(resolvedOptions as Record<string, unknown>)
                 ? this.getCacheKey(filter)
                 : undefined;
 
@@ -769,13 +816,35 @@ export class MongoSchemaBuilder<
     }
 
     /**
-     * Fetches the latest document that matches a filter.
+     * Fetches the latest document that matches a filter, or null when none exists.
      * @param filter The filter used to match the document
      * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
      */
     async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
-        filter: QueryFilter<LeanDoc<Def, Opts>>,
-        options?: Options
+        filter?: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options & {
+            /** Set true to throw `DocumentNotFoundError` instead of returning null. @default false */
+            required?: false;
+        }
+    ): Promise<ResolvedDoc<Def, Opts, Options> | null>;
+    /**
+     * Fetches the latest document that matches a filter, throwing `DocumentNotFoundError` when none exists.
+     * @param filter The filter used to match the document
+     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
+     */
+    async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+        filter?: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options & {
+            /** Throws `DocumentNotFoundError` when no matching document exists, so the result is never null. */
+            required: true;
+        }
+    ): Promise<ResolvedDoc<Def, Opts, Options>>;
+    /** Fetches the latest matching document; `required` decides between null and a thrown `DocumentNotFoundError`. */
+    async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+        filter?: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options & {
+            required?: boolean;
+        }
     ): Promise<ResolvedDoc<Def, Opts, Options> | null> {
         if (!options?.sort && !this.schema.path("createdAt")) {
             throw new MongoosePluginError(
@@ -784,12 +853,16 @@ export class MongoSchemaBuilder<
         }
 
         const model = this.model;
-        const queryOptions = this.resolveOptions(options);
+        const { required = false, ...rawOptions } = (options ?? {}) as QueryOptions<LeanDoc<Def, Opts>> & {
+            required?: boolean;
+        };
+        const queryOptions = this.resolveOptions(rawOptions);
         const result = await model.findOne(filter, null, {
             ...queryOptions,
             lean: queryOptions.lean ?? true,
             sort: queryOptions.sort ?? { createdAt: -1 }
         });
+        if (required && !result) throw new DocumentNotFoundError(this.collection, filter);
 
         return result as ResolvedDoc<Def, Opts, Options> | null;
     }

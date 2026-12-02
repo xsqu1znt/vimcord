@@ -5,7 +5,7 @@ import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { Document } from "mongoose";
 import { Vimcord } from "vimcord";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import { MongoosePlugin, useTransaction } from "./index.js";
+import { DocumentNotFoundError, MongoosePlugin, useTransaction } from "./index.js";
 import { createMongoSchema } from "./MongoSchemaBuilder.js";
 
 const stubClient = { logger: { plugin: { debug: () => {} } } } as unknown as Vimcord;
@@ -1024,6 +1024,60 @@ describe("bounded read cache", () => {
         await CachedCooldowns.update({ key: "a" }, { key: "b" });
         expect(await CachedCooldowns.fetch({ key: "a" })).toBeNull();
         expect(await CachedCooldowns.fetch({ key: "b" })).toMatchObject({ hits: 1 });
+    });
+
+    it("serves exists() from a warm cache entry without querying MongoDB, and bypasses cache for misses or transactions", async () => {
+        await CachedCooldowns.create({ key: "warm", hits: 1 });
+        await CachedCooldowns.fetch({ key: "warm" });
+        const spy = vi.spyOn(CachedCooldowns.model, "exists");
+        try {
+            expect(await CachedCooldowns.exists({ key: "warm" })).toBe(true);
+            expect(spy).not.toHaveBeenCalled();
+
+            expect(await CachedCooldowns.exists({ key: "missing" })).toBe(false);
+            expect(spy).toHaveBeenCalledOnce();
+
+            await useTransaction(async () => {
+                expect(await CachedCooldowns.exists({ key: "warm" })).toBe(true);
+            });
+            expect(spy).toHaveBeenCalledTimes(2);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it("resets its client, model, and cache when the owning Vimcord client is destroyed", async () => {
+        const builder = createMongoSchema("rebound", { key: String }, { cache: { key: "key", ttl: 60_000 } });
+        const firstClient = new Vimcord({ intents: [], banner: false });
+        vi.spyOn(Vimcord, "getInstance").mockReturnValue(firstClient);
+        vi.spyOn(firstClient.plugins, "get").mockReturnValue(plugin);
+
+        try {
+            await builder.create({ key: "a" });
+            await builder.fetch({ key: "a" });
+            expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(1);
+
+            await firstClient.destroy();
+            expect(Reflect.get(builder, "client")).toBeNull();
+            expect(Reflect.get(builder, "compiledModel")).toBeNull();
+            expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(0);
+        } finally {
+            if (Vimcord.getInstance() === firstClient) await firstClient.destroy();
+        }
+    });
+
+    it("allows omitting filter on fetchLatest and supports required: true", async () => {
+        const builder = attach(createMongoSchema("latestOptional", { key: String }, { timestamps: true }));
+        await builder.deleteAll({});
+        expect(await builder.fetchLatest()).toBeNull();
+        await expect(builder.fetchLatest(undefined, { required: true })).rejects.toThrow(DocumentNotFoundError);
+
+        await builder.create({ key: "first" });
+        await new Promise(r => setTimeout(r, 15));
+        await builder.create({ key: "second" });
+        const latest = await builder.fetchLatest(undefined, { required: true });
+        expectTypeOf(latest).toEqualTypeOf<InferDoc<typeof builder>>();
+        expect(latest.key).toBe("second");
     });
 });
 
