@@ -23,7 +23,12 @@ export type TransactionResult<T> =
       };
 
 /** An expected failure thrown inside a transaction so its writes roll back. */
-export class TransactionAbort extends Error {}
+export class TransactionAbort extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "TransactionAbort";
+    }
+}
 
 /** Throws an expected failure; let it escape the transaction callback to roll back its writes. */
 export function abort(message: string): never {

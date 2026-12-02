@@ -639,6 +639,17 @@ describe("update() inside a transaction", () => {
         expect(await Cooldowns.count({ key: "in" })).toBe(0);
         expect(await Cooldowns.count({ key: "out" })).toBe(1);
     });
+
+    it("joins the active transaction for `session: undefined`, so that write rolls back", async () => {
+        await expect(
+            useTransaction(async () => {
+                await Cooldowns.update({ key: "a" }, bump, { upsert: true, session: undefined });
+                throw new Error("abort");
+            })
+        ).rejects.toThrow("abort");
+
+        expect(await Cooldowns.count({ key: "a" })).toBe(0);
+    });
 });
 
 describe("update cache invalidation", () => {
@@ -870,6 +881,23 @@ describe("insert and delete cache invalidation", () => {
         expect(await builder.fetch({ key: "dave" })).not.toBe(dave);
     });
 
+    it.each(["create", "insertMany"] as const)("%s reads a defaulted cache key from the inserted documents", async write => {
+        let next = 0;
+        const builder = attach(
+            createMongoSchema(
+                `defaultedKeys_${write}`,
+                { code: { type: String, default: () => `generated-${next++}` }, hits: Number },
+                { cache: { key: "code", ttl: 60_000 } }
+            )
+        );
+        await builder.insertMany([{ code: "a" }]);
+        const a = await builder.fetch({ code: "a" });
+
+        if (write === "create") await builder.create({ hits: 1 });
+        else await builder.insertMany([{ hits: 1 }]);
+        expect(await builder.fetch({ code: "a" })).toBe(a);
+    });
+
     it("reads a dotted cache key from inserted documents and clears everything when one lacks it", async () => {
         const builder = attach(
             createMongoSchema(
@@ -929,6 +957,23 @@ describe("bounded read cache", () => {
             // @ts-expect-error A typo is not a field of the definition.
             createMongoSchema("typedCacheKeys", definition, { cache: { key: "kye", ttl: 1 } })
         ).toThrow('Cache key "kye" does not exist on the typedCacheKeys schema');
+    });
+
+    it("keeps entries whose ttl outlasts a timer delay without re-arming in a loop", async () => {
+        const builder = attach(createMongoSchema("longTtl", { key: String }, { cache: { key: "key", ttl: 2 ** 32 } }));
+        const forever = attach(createMongoSchema("foreverTtl", { key: String }, { cache: { key: "key", ttl: Infinity } }));
+        await builder.insertMany([{ key: "a" }]);
+        await forever.insertMany([{ key: "a" }]);
+        const timer = vi.spyOn(globalThis, "setTimeout");
+        await builder.fetch({ key: "a" });
+        await forever.fetch({ key: "a" });
+        await new Promise(r => setImmediate(r));
+
+        expect(timer.mock.calls.filter(([, delay]) => delay === 2_147_483_647)).toHaveLength(1);
+        expect(Reflect.get(forever, "cacheTimer")).toBeUndefined();
+        expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(1);
+        expect((Reflect.get(forever, "cacheEntries") as Map<string, unknown>).size).toBe(1);
+        clearTimeout(Reflect.get(builder, "cacheTimer"));
     });
 
     it("evicts oldest insertions and expires one-time keys without another read", async () => {

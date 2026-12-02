@@ -319,8 +319,9 @@ export class MongoSchemaBuilder<
         return this;
     }
 
+    // An explicit session (or `null` to opt out) wins; `session: undefined` still joins the active transaction.
     private resolveOptions<Options extends object>(options?: Options): Options {
-        if (options && Object.hasOwn(options, "session")) return options;
+        if (options && (options as { session?: unknown }).session !== undefined) return options;
 
         const session = sessionContext.getStore()?.session;
         return (session ? { ...options, session } : (options ?? {})) as Options;
@@ -390,13 +391,17 @@ export class MongoSchemaBuilder<
     }
 
     // Misses are never cached, so an insert can only change its own keys; unknown or setter-normalized keys clear everything.
+    // Inserted documents carry generated `_id`s and defaults the raw input lacks, so callers pass them when the write succeeded.
     private insertedCacheKeys(docs: readonly unknown[]): string[] | undefined {
         const key = this.options.cache?.key;
         if (!key || this.cacheKeyHasSetters()) return undefined;
 
         const cacheKeys: string[] = [];
         for (const doc of docs) {
-            const value = key.split(".").reduce<unknown>((v, part) => (isPlainObject(v) ? v[part] : undefined), doc);
+            const value =
+                doc instanceof mongoose.Document
+                    ? doc.get(key)
+                    : key.split(".").reduce<unknown>((v, part) => (isPlainObject(v) ? v[part] : undefined), doc);
             if (!isCacheKeyValue(value)) return undefined;
             cacheKeys.push(String(value));
         }
@@ -430,6 +435,7 @@ export class MongoSchemaBuilder<
     private scheduleCacheExpiry(): void {
         if (this.cacheTimer || !this.cacheEntries.size) return;
         const first = this.cacheEntries.values().next().value!;
+        if (!Number.isFinite(first.expiresAt)) return;
         this.cacheTimer = setTimeout(
             () => {
                 this.cacheTimer = undefined;
@@ -440,7 +446,8 @@ export class MongoSchemaBuilder<
                 }
                 this.scheduleCacheExpiry();
             },
-            Math.max(1, first.expiresAt - Date.now())
+            // Node fires delays past 2^31 - 1 ms immediately, so a long ttl re-arms the timer instead
+            Math.min(2_147_483_647, Math.max(1, first.expiresAt - Date.now()))
         );
         this.cacheTimer.unref();
     }
@@ -528,11 +535,11 @@ export class MongoSchemaBuilder<
         const resolved = this.resolveOptions(options);
         // Mongoose rejects several documents with a session unless they save in series.
         const createOptions = resolved.session && resolved.ordered === undefined ? { ...resolved, ordered: true } : resolved;
-        let created: HydDoc<Def, Opts>[];
+        let created: HydDoc<Def, Opts>[] | undefined;
         try {
             created = await model.create(docs, createOptions);
         } finally {
-            this.invalidateCache(this.insertedCacheKeys(docs));
+            this.invalidateCache(this.insertedCacheKeys(created ?? docs));
         }
 
         return isDocumentArray(docOrDocs) ? created : created[0]!;
@@ -543,10 +550,12 @@ export class MongoSchemaBuilder<
         docs: CreateDocInput<Def, Opts>[],
         options?: Pick<InsertManyOptions, "ordered" | "session" | "limit">
     ): Promise<HydDoc<Def, Opts>[]> {
+        let inserted: HydDoc<Def, Opts>[] | undefined;
         try {
-            return (await this.model.insertMany(docs, this.resolveOptions(options))) as unknown as HydDoc<Def, Opts>[];
+            inserted = (await this.model.insertMany(docs, this.resolveOptions(options))) as unknown as HydDoc<Def, Opts>[];
+            return inserted;
         } finally {
-            this.invalidateCache(this.insertedCacheKeys(docs));
+            this.invalidateCache(this.insertedCacheKeys(inserted ?? docs));
         }
     }
 

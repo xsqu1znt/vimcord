@@ -119,7 +119,7 @@ export class MongoosePlugin extends VimcordPlugin {
             this.client.logger.plugin.success(this.name, "Connected to MongoDB");
         } catch (err) {
             this.client.logger.plugin.error(this.name, `Failed to connect after ${MAX_RETRIES} retries`, err as Error);
-            throw new MongoosePluginError("MongoDB initial connection failed");
+            throw new MongoosePluginError("MongoDB initial connection failed", { cause: err });
         }
     }
 
