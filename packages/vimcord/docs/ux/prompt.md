@@ -8,9 +8,10 @@ import { promptMessage } from "vimcord";
 
 const result = await promptMessage(interaction, {
     content: "Delete this draft?",
+    flags: "Ephemeral",
     extraButtons: [new ButtonBuilder().setCustomId("draft:archive").setLabel("Archive instead").setStyle(ButtonStyle.Secondary)],
     onResolve: ({ status }) => ({ action: "disable", content: `Decision: ${status}` })
-}, { flags: "Ephemeral" });
+});
 if (result.status === "confirmed") await deleteDraft();
 if (result.status === "custom" && result.customId === "draft:archive") await archiveDraft();
 ```
@@ -18,15 +19,16 @@ if (result.status === "custom" && result.customId === "draft:archive") await arc
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `participants` | Users, members, IDs, or `"anyone"` | Inferred from target trigger |
-| `content` | Message text | Send options' content |
-| `embed` | Embed displayed above buttons | Global prompt title and description |
+| `content` | Message text | Omitted |
+| `embed` | Embed displayed above buttons (`null` suppresses the default embed) | Global prompt title and description (colored with `ux.embedColor`) when no other content is supplied |
 | `buttons.confirm`, `.reject` | Builders or callbacks overriding decision buttons | Global prompt buttons |
 | `extraButtons` | Up to three extra buttons, each with a custom ID | `[]` |
 | `idle` | End after no accepted click for this many milliseconds | Global `defaultIdle` (`60_000`) |
 | `timeout` | Absolute duration; cannot combine with idle | None |
 | `onResolve` | Action or callback receiving the result | `"disable"` |
+| Send options | `flags`, `method`, `embeds`, `files`, `allowedMentions`, `deleteAfter`, and other [dynaSend](dyna-send.md) fields | Inferred |
 
-The third argument accepts [send options](dyna-send.md). Prompts force a returned message for collection. [Participant rules](collector.md#participants) require explicit access for guild channels, edits, and replies to bot messages; an empty list permits nobody. Extra buttons cannot use reserved IDs `prompt:confirm` or `prompt:reject` and always resolve the prompt.
+Prompts force a returned message for collection. [Participant rules](collector.md#participants) require explicit access for guild channels, edits, and replies to bot messages; an empty list permits nobody. Extra buttons cannot use reserved IDs `prompt:confirm` or `prompt:reject` and always resolve the prompt.
 
 | Result status | Meaning |
 | --- | --- |
@@ -35,7 +37,7 @@ The third argument accepts [send options](dyna-send.md). Prompts force a returne
 | `custom` | An extra button was pressed; `customId` identifies it |
 | `timeout` | No decision before collection ended, including external stops |
 
-The result contains `message` in every case. `onResolve` may return `"disable"`, `"clear"`, `"delete"`, `"keep"`, or `{ action, ...messageEdit }`. Final content and cleanup happen together. If the message was deleted, resolution callbacks still run and editing is skipped.
+The result always contains `message`, plus the clicked `interaction` and `user` when a button resolved it. `onResolve` may return `"disable"`, `"clear"`, `"delete"`, `"keep"`, or `{ action, ...messageEdit }`. String actions and synchronous `onResolve` callbacks acknowledge and update the message in a single `interaction.update()` call; async callbacks acknowledge in parallel before applying the final edit. If the message was deleted, resolution callbacks still run and editing is skipped.
 
 ## Global appearance
 

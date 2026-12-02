@@ -45,8 +45,27 @@ function createFakeMessage() {
 }
 
 afterEach(() => {
-    applyUxConfig({ prompt: { highlightSelectedButton: false } });
+    applyUxConfig({ embedColor: null, prompt: { highlightSelectedButton: false } });
 });
+
+function createClick(customId: string, overrides: Record<string, unknown> = {}) {
+    const click = {
+        user: { id: "u1" },
+        customId,
+        replied: false,
+        deferred: false,
+        reply: vi.fn().mockResolvedValue(undefined),
+        deferUpdate: vi.fn(async function (this: { deferred: boolean }) {
+            this.deferred = true;
+        }),
+        update: vi.fn(async function (this: { replied: boolean }) {
+            this.replied = true;
+            return { resource: { message: null } };
+        }),
+        ...overrides
+    };
+    return click;
+}
 
 describe("promptMessage", () => {
     it("forces withResponse so a fresh interaction reply's collector actually starts", async () => {
@@ -61,26 +80,52 @@ describe("promptMessage", () => {
         collector.emit("end", [], "time");
         const result = await resultPromise;
         expect(result.status).toBe("timeout");
+        expect(result.interaction).toBeUndefined();
+        expect(result.user).toBeUndefined();
     });
 
-    it("resolves confirmed and rejected status from the matching button click", async () => {
+    it("resolves confirmed status in one interaction.update() call and exposes interaction and user", async () => {
         const { message, collector } = createFakeMessage();
+        message.components = [
+            new ActionRowBuilder<ButtonBuilder>().addComponents(
+                new ButtonBuilder().setCustomId("prompt:confirm").setLabel("Confirm").setStyle(ButtonStyle.Success)
+            )
+        ];
+        collector.stop.mockImplementation(reason => collector.emit("end", [], reason));
         vi.mocked(dynaSend).mockResolvedValue(message);
 
         const resultPromise = promptMessage({} as any, { timeout: 1000 });
         await new Promise(resolve => setImmediate(resolve));
 
-        collector.emit("collect", {
-            user: { id: "u1" },
-            customId: "prompt:confirm",
-            reply: vi.fn(),
-            deferUpdate: vi.fn().mockResolvedValue(undefined)
-        });
-        await new Promise(resolve => setImmediate(resolve));
-        collector.emit("end", [], "confirmed");
+        const click = createClick("prompt:confirm");
+        collector.emit("collect", click);
 
         const result = await resultPromise;
         expect(result.status).toBe("confirmed");
+        expect(result.interaction).toBe(click);
+        expect(result.user).toBe(click.user);
+        expect(click.update).toHaveBeenCalledOnce();
+        expect(click.deferUpdate).not.toHaveBeenCalled();
+        expect(message.edit).not.toHaveBeenCalled();
+    });
+
+    it("omits the default embed when content is supplied, and colors the default embed from ux.embedColor", async () => {
+        applyUxConfig({ embedColor: "#123456" });
+        const { message, collector } = createFakeMessage();
+        vi.mocked(dynaSend).mockResolvedValue(message);
+
+        const withContent = promptMessage({} as any, { content: "Delete this draft?", timeout: 1000 });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(vi.mocked(dynaSend).mock.lastCall![1].embeds).toBeUndefined();
+        collector.emit("end", [], "time");
+        await withContent;
+
+        const withDefault = promptMessage({} as any, { timeout: 1000 });
+        await new Promise(resolve => setImmediate(resolve));
+        const defaultEmbed = vi.mocked(dynaSend).mock.lastCall![1].embeds?.[0] as { toJSON(): { color?: number } };
+        expect(defaultEmbed.toJSON().color).toBe(0x123456);
+        collector.emit("end", [], "time");
+        await withDefault;
     });
 });
 
@@ -109,34 +154,33 @@ describe("prompt resolution payload", () => {
         );
         collector.stop.mockImplementation(reason => collector.emit("end", [], reason));
         vi.mocked(dynaSend).mockResolvedValue(message);
-        const deferUpdate = vi.fn().mockResolvedValue(undefined);
+        const deferUpdate = vi.fn(async function (this: { deferred: boolean }) {
+            this.deferred = true;
+        });
         const onResolve = vi.fn(async context => {
-            if (customId) expect(deferUpdate).toHaveBeenCalled();
             expect(context).toMatchObject({ message, status });
             if (status === "custom") expect(context.customId).toBe("voucher");
             return { action: "disable" as const, embeds: [{ description: "Result" }] };
         });
         let settled = false;
-        const pending = promptMessage(
-            {} as never,
-            {
-                timeout: 1000,
-                extraButtons: [row.components[2]!],
-                onResolve
-            },
-            { allowedMentions: { repliedUser: false } }
-        ).then(result => {
+        const pending = promptMessage({} as never, {
+            timeout: 1000,
+            extraButtons: [row.components[2]!],
+            allowedMentions: { repliedUser: false },
+            onResolve
+        }).then(result => {
             settled = true;
             return result;
         });
         await new Promise(resolve => setImmediate(resolve));
         if (customId) {
-            collector.emit("collect", { user: { id: "u1" }, customId, deferUpdate });
+            collector.emit("collect", createClick(customId, { deferUpdate }));
             // A second click already admitted before the stop must not overwrite the first decision.
-            collector.emit("collect", { user: { id: "u1" }, customId: "prompt:reject", deferUpdate });
+            collector.emit("collect", createClick("prompt:reject", { deferUpdate }));
         } else collector.emit("end", [], "time");
         await new Promise(resolve => setImmediate(resolve));
         expect(onResolve).toHaveBeenCalledOnce();
+        if (customId) expect(deferUpdate).toHaveBeenCalled();
         expect(message.edit).toHaveBeenCalledOnce();
         expect(settled).toBe(false);
         const payload = message.edit.mock.calls[0]![0];
@@ -192,11 +236,7 @@ it("always resolves on an extra button, with its customId", async () => {
     const voucher = new ButtonBuilder().setCustomId("voucher").setLabel("Voucher").setStyle(ButtonStyle.Secondary);
     const pending = promptMessage({} as never, { timeout: 1000, extraButtons: [voucher] });
     await new Promise(resolve => setImmediate(resolve));
-    collector.emit("collect", {
-        user: { id: "u1" },
-        customId: "voucher",
-        deferUpdate: vi.fn().mockResolvedValue(undefined)
-    });
+    collector.emit("collect", createClick("voucher"));
     await expect(pending).resolves.toMatchObject({ status: "custom", customId: "voucher" });
 });
 
@@ -266,18 +306,18 @@ describe("prompt defaults", () => {
 
         it("throws before sending anything", async () => {
             await expect(promptMessage(botMessage())).rejects.toThrow(/bot's message.*`participants`/);
-            await expect(promptMessage(botMessage(), { idle: 1000 }, { content: "x" })).rejects.toThrow(/`participants`/);
+            await expect(promptMessage(botMessage(), { idle: 1000, content: "x" })).rejects.toThrow(/`participants`/);
             expect(dynaSend).not.toHaveBeenCalled();
         });
 
         it.each([
-            ["participants", botMessage(), { participants: ["a"] }, undefined],
-            ["an edit", botMessage(), {}, { method: "edit" }],
-            ["a DM", botMessage(ChannelType.DM), {}, undefined]
-        ] as const)("still sends with %s", async (_name, target, options, sendOptions) => {
+            ["participants", botMessage(), { participants: ["a"] }],
+            ["an edit", botMessage(), { method: "edit" }],
+            ["a DM", botMessage(ChannelType.DM), {}]
+        ] as const)("still sends with %s", async (_name, target, options) => {
             const { message, collector } = createFakeMessage();
             vi.mocked(dynaSend).mockResolvedValue(message);
-            const result = promptMessage(target, options as never, sendOptions);
+            const result = promptMessage(target, options as never);
             await new Promise(resolve => setImmediate(resolve));
             expect(dynaSend).toHaveBeenCalledOnce();
             collector.emit("end", [], "time");

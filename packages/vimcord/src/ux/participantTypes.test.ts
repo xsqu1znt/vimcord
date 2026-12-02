@@ -107,27 +107,27 @@ async function compileChecks(
     await promptMessage(text, {});
     // @ts-expect-error participants has to be one of the two forms.
     await promptMessage(message, { participants: "nobody" });
-    await promptMessage(channel, { participants: "anyone", idle }, { allowedMentions: {} });
+    await promptMessage(channel, { participants: "anyone", idle, allowedMentions: {} });
     await promptMessage(mixed, { participants: [user] });
     await promptMessage(message);
-    await promptMessage(interaction, { idle }, { flags: "Ephemeral" });
+    await promptMessage(interaction, { idle, flags: "Ephemeral" });
     await promptMessage(button);
     await promptMessage(user);
     await promptMessage(member);
     await promptMessage(dm, { timeout: idle });
     // @ts-expect-error Editing a message might be editing the bot's own message.
-    await promptMessage(message, { idle }, { method: "edit" });
-    // @ts-expect-error Same with no prompt options to speak of.
-    await promptMessage(message, undefined, { method: "edit" });
+    await promptMessage(message, { idle, method: "edit" });
+    // @ts-expect-error Same with only method set.
+    await promptMessage(message, { method: "edit" });
     // @ts-expect-error A union containing a message might be that edit.
-    await promptMessage(messageOrButton, {}, { method: "edit" });
+    await promptMessage(messageOrButton, { method: "edit" });
     // @ts-expect-error Options that might hold an edit count as one.
-    await promptMessage(message, {}, sendOptions);
-    await promptMessage(message, { participants: [user] }, { method: "edit" });
-    await promptMessage(message, { idle }, { allowedMentions: {} });
-    await promptMessage(interaction, undefined, { method: "edit" });
-    await promptMessage(button, { idle }, { method: "followUp" });
-    await promptMessage(interaction, {}, sendOptions);
+    await promptMessage(message, sendOptions);
+    await promptMessage(message, { participants: [user], method: "edit" });
+    await promptMessage(message, { idle, allowedMentions: {} });
+    await promptMessage(interaction, { method: "edit" });
+    await promptMessage(button, { idle, method: "followUp" });
+    await promptMessage(interaction, sendOptions);
 
     // --- Paginator.send ---
     // @ts-expect-error A guild channel has no trigger.

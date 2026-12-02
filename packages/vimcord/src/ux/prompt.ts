@@ -1,4 +1,4 @@
-import type { Message, MessageEditOptions } from "discord.js";
+import type { Message, MessageComponentInteraction, MessageEditOptions, User } from "discord.js";
 import type { DynaSendOptions, EmbedResolvable, SendHandler, TriggeredMessage } from "./dynaSend.js";
 import type {
     InferredSendOptions,
@@ -9,8 +9,9 @@ import type {
     TimingOptions
 } from "./shared.js";
 
-import { ActionRowBuilder, BaseInteraction, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder } from "discord.js";
+import { ActionRowBuilder, BaseInteraction, ButtonBuilder, ButtonStyle, ComponentType } from "discord.js";
 import { BetterCollector } from "./betterCollector.js";
+import { BetterEmbed } from "./betterEmbed.js";
 import { dynaSend } from "./dynaSend.js";
 import { assertTargetHasTrigger, handleResolveAction, isMessageGone, resolveTiming } from "./shared.js";
 import { uxConfig } from "./uxConfig.js";
@@ -29,14 +30,15 @@ export interface PromptMessageButtonOptions {
     reject?: PromptButtonResolvable;
 }
 
+/** Send fields accepted directly on `promptMessage` options. */
+type PromptSendFields = Omit<DynaSendOptions, "components" | "withResponse">;
+
 /** Options for sending a button-based confirmation prompt. */
-export interface PromptMessageBaseOptions {
+export interface PromptMessageBaseOptions extends PromptSendFields {
     /** Users allowed to click; required when the target has no trigger. @default inferred from target trigger */
     participants?: ParticipantsOption;
-    /** Message text displayed with the decision buttons. @default send options' content */
-    content?: string;
-    /** Embed displayed above the decision buttons. @default UX config's prompt title and description */
-    embed?: EmbedResolvable;
+    /** Embed displayed above the decision buttons; `null` suppresses the default confirmation embed. @default UX config's prompt title and description when no other content is supplied */
+    embed?: EmbedResolvable | null;
     /** Confirm and reject button overrides. @default UX config's prompt.buttons */
     buttons?: PromptMessageButtonOptions;
     /** Up to three buttons resolving with status "custom" and their customId. @default [] */
@@ -45,7 +47,7 @@ export interface PromptMessageBaseOptions {
     onResolve?: OnResolve<PromptResolveContext>;
 }
 
-/** Prompt content, participants, decision buttons, timing, and cleanup. */
+/** Prompt content, delivery, participants, decision buttons, timing, and cleanup. */
 export type PromptMessageOptions = PromptMessageBaseOptions & PromptTimingOptions;
 
 /** Result returned by a button-based confirmation prompt. */
@@ -54,6 +56,10 @@ export interface PromptMessageResult {
     status: PromptStatus;
     /** Custom ID of the pressed extra button. Only set when `status` is `"custom"`. */
     customId?: string;
+    /** Button interaction that resolved the prompt, or undefined on timeout. */
+    interaction?: MessageComponentInteraction;
+    /** User who clicked the resolving button, or undefined on timeout. */
+    user?: User;
     /** The prompt message, as Discord last returned it. */
     message: Message;
 }
@@ -116,38 +122,33 @@ function highlightPromptComponents(
 /**
  * Sends a confirmation prompt and waits for confirm or reject.
  * @param handler Discord target used to send the prompt
- * @param options Decision buttons, participant access, and cleanup settings. Defaults to `{}`.
- * @param sendOptions Additional options passed to dynaSend
+ * @param options Prompt content, delivery, decision buttons, participant access, and cleanup settings. Defaults to `{}`.
  * @throws Before sending, when replying to a bot's message outside of a DM without `participants`
  */
 export function promptMessage<T extends SendHandler>(
     handler: T,
     ...args: ParticipantSendArgs<
         T,
-        [options?: PromptMessageOptions, sendOptions?: InferredSendOptions<T>],
+        [options?: PromptMessageOptions & InferredSendOptions<T>],
         [
             options: PromptMessageOptions & {
                 /** Users permitted to click; an empty list permits nobody. */
                 participants: ParticipantsOption;
-            },
-            sendOptions?: DynaSendOptions
+            }
         ]
     >
 ): Promise<PromptMessageResult>;
 /** Sends decision buttons and resolves with the user's choice or timeout. */
-export async function promptMessage(
-    handler: SendHandler,
-    options: PromptMessageOptions = {},
-    sendOptions?: DynaSendOptions
-): Promise<PromptMessageResult> {
-    assertTargetHasTrigger(handler, options.participants, sendOptions?.method);
+export async function promptMessage(handler: SendHandler, options: PromptMessageOptions = {}): Promise<PromptMessageResult> {
+    const { participants, embed, buttons, extraButtons = [], onResolve, idle, timeout, ...sendOptions } = options;
+    const timingOptions = timeout !== undefined ? { timeout } : { idle };
+    assertTargetHasTrigger(handler, participants, sendOptions.method);
     resolveTiming(options);
     const config = uxConfig.prompt;
-    const extraButtons = options.extraButtons ?? [];
 
     // --- Buttons ---
-    const confirmButton = createPromptButton(config.buttons.confirm, PROMPT_CUSTOM_IDS.confirm, options.buttons?.confirm);
-    const rejectButton = createPromptButton(config.buttons.reject, PROMPT_CUSTOM_IDS.reject, options.buttons?.reject);
+    const confirmButton = createPromptButton(config.buttons.confirm, PROMPT_CUSTOM_IDS.confirm, buttons?.confirm);
+    const rejectButton = createPromptButton(config.buttons.reject, PROMPT_CUSTOM_IDS.reject, buttons?.reject);
 
     const extraCustomIds = extraButtons.map(button => {
         const customId = getButtonCustomId(button);
@@ -161,30 +162,53 @@ export async function promptMessage(
     });
 
     // --- Message ---
+    const hasExplicitContent = Boolean(
+        sendOptions.content ||
+        sendOptions.embeds?.length ||
+        sendOptions.files?.length ||
+        sendOptions.stickers?.length ||
+        sendOptions.poll ||
+        sendOptions.forward
+    );
+    const embeds =
+        embed !== undefined
+            ? embed === null
+                ? sendOptions.embeds
+                : [embed, ...(sendOptions.embeds ?? [])]
+            : hasExplicitContent
+              ? sendOptions.embeds
+              : [new BetterEmbed({ title: config.defaultTitle, description: config.defaultDescription })];
+
     // A fresh interaction reply needs `withResponse: true` or Discord never returns the message the
     // collector attaches to; force it so the caller's own send options can never silently disable this.
     const message = await dynaSend(handler, {
         ...sendOptions,
-        content: options.content ?? sendOptions?.content,
-        embeds: [
-            options.embed ?? new EmbedBuilder().setTitle(config.defaultTitle).setDescription(config.defaultDescription)
-        ],
+        embeds,
         components: [buildPromptRow(confirmButton, rejectButton, extraButtons)],
         withResponse: true
     });
 
     // --- Collector ---
-    // The custom ID of the button that ended the prompt, or null if nothing was pressed.
+    // The button click that ended the prompt, or null if nothing was pressed.
     let pressedCustomId: string | null = null;
+    let pressedInteraction: MessageComponentInteraction | undefined;
     // The signature already required `participants` for targets with no trigger.
     const interaction = handler instanceof BaseInteraction ? handler : undefined;
-    const collector = new BetterCollector(message as TriggeredMessage, { ...options, interaction, onResolve: "keep" });
+    const collector = new BetterCollector(message as TriggeredMessage, {
+        participants,
+        ...timingOptions,
+        interaction,
+        onResolve: "keep"
+    });
 
     const resolveOn = (customId: string, reason: string) =>
         collector.on(customId, async i => {
-            await i.deferUpdate().catch(() => {});
-            if (pressedCustomId !== null) return;
+            if (pressedCustomId !== null) {
+                await i.deferUpdate().catch(() => {});
+                return;
+            }
             pressedCustomId = customId;
+            pressedInteraction = i;
             collector.stop(reason);
         });
 
@@ -208,11 +232,32 @@ export async function promptMessage(
     const context: PromptResolveContext = {
         status,
         customId: status === "custom" ? (pressedCustomId ?? undefined) : undefined,
+        interaction: pressedInteraction,
+        user: pressedInteraction?.user,
         message
     };
-    const result =
-        typeof options.onResolve === "function" ? await options.onResolve(context) : (options.onResolve ?? "disable");
-    if (isMessageGone(reason)) return context;
+    let result: ResolveResult;
+    if (typeof onResolve === "function") {
+        const pending = onResolve(context);
+        if (pending instanceof Promise) {
+            // Acknowledge slow async resolution callbacks in parallel so Discord's 3-second deadline never expires.
+            const defer =
+                pressedInteraction && !pressedInteraction.replied && !pressedInteraction.deferred
+                    ? pressedInteraction.deferUpdate().catch(() => {})
+                    : undefined;
+            [result] = await Promise.all([pending, defer]);
+        } else {
+            result = pending;
+        }
+    } else {
+        result = onResolve ?? "disable";
+    }
+    if (isMessageGone(reason)) {
+        if (pressedInteraction && !pressedInteraction.replied && !pressedInteraction.deferred) {
+            await pressedInteraction.deferUpdate().catch(() => {});
+        }
+        return context;
+    }
     const action = typeof result === "string" ? result : result.action;
     let resolution: ResolveResult = result;
     if (action === "disable" && config.highlightSelectedButton) {
@@ -222,6 +267,12 @@ export async function promptMessage(
             components: highlightPromptComponents(payload.components ?? message.components, pressedCustomId) as never
         };
     }
-    const resolvedMessage = await handleResolveAction(message, resolution, sendOptions?.allowedMentions, interaction);
+    const resolvedMessage = await handleResolveAction(
+        message,
+        resolution,
+        sendOptions.allowedMentions,
+        interaction,
+        pressedInteraction
+    );
     return { ...context, message: resolvedMessage ?? message };
 }

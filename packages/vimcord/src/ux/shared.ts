@@ -1,4 +1,4 @@
-import type { GuildMember, MessageEditOptions, MessageMentionOptions, User } from "discord.js";
+import type { GuildMember, MessageComponentInteraction, MessageEditOptions, MessageMentionOptions, User } from "discord.js";
 import type {
     DynaSendOptions,
     InteractionBasedSendHandler,
@@ -180,23 +180,29 @@ function clearComponent(component: ComponentLike): ComponentLike | null {
     return component;
 }
 
-/** Applies cleanup and returned content in one edit, returning Discord's updated message. Edit failures propagate. */
+/** Applies cleanup and returned content in one edit (or in one `update()` when given an unacknowledged component click), returning Discord's updated message. Edit failures propagate. */
 export async function handleResolveAction(
     message: Message | null | undefined,
     result: ResolveResult,
     allowedMentions?: MessageMentionOptions,
-    interaction?: InteractionBasedSendHandler
+    interaction?: InteractionBasedSendHandler,
+    replyInteraction?: MessageComponentInteraction
 ): Promise<Message | null | undefined> {
-    if (!message) return message;
+    const canUpdateClick = Boolean(replyInteraction && !replyInteraction.replied && !replyInteraction.deferred);
+    if (!message) {
+        if (canUpdateClick) await replyInteraction!.deferUpdate().catch(() => {});
+        return message;
+    }
     const { action, ...payload } = typeof result === "string" ? { action: result } : result;
     if (action === "delete") {
+        if (canUpdateClick) await replyInteraction!.deferUpdate().catch(() => {});
         if (interaction) await interaction.webhook.deleteMessage(message.id);
         else if (message.deletable) await message.delete();
         return message;
     }
 
     const hasPayload = Object.keys(payload).length > 0;
-    if (!interaction && !message.editable) {
+    if (!interaction && !canUpdateClick && !message.editable) {
         if (hasPayload) throw new Error("[ResolveAction] Message is not editable");
         return message;
     }
@@ -209,12 +215,19 @@ export async function handleResolveAction(
         components = components.map(clearComponent).filter((c): c is ComponentLike => c !== null);
     }
     const changedComponents = JSON.stringify(components) !== JSON.stringify(current);
-    if (!hasPayload && !changedComponents) return message;
+    if (!hasPayload && !changedComponents) {
+        if (canUpdateClick) await replyInteraction!.deferUpdate().catch(() => {});
+        return message;
+    }
 
     const data: MessageEditOptions = {
         allowedMentions,
         ...payload,
         ...(changedComponents || payload.components ? { components: components as never } : {})
     };
+    if (canUpdateClick) {
+        const response = await replyInteraction!.update({ ...data, withResponse: true } as never);
+        return response?.resource?.message ?? message;
+    }
     return interaction ? interaction.webhook.editMessage(message.id, data) : message.edit(data);
 }
