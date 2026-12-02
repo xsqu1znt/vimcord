@@ -10,14 +10,15 @@ import type {
     Message
 } from "discord.js";
 import type { Vimcord } from "@/client/Vimcord.js";
-import type { RawChannel } from "./payloads.js";
+import type { RawChannel, RawDMChannel } from "./payloads.js";
 import type { InteractionTurnState, MessageTurnState } from "./turns.js";
 import type { TestRequest } from "./types.js";
 
-import { ClientApplication, ClientUser, InteractionResponseType, MessageFlags, Status } from "discord.js";
+import { ChannelType, ClientApplication, ClientUser, InteractionResponseType, MessageFlags, Status } from "discord.js";
 import {
     addToCache,
     createSnowflake,
+    dmChannelPayload,
     gatewayActions,
     guildPayload,
     memberPayload,
@@ -79,6 +80,7 @@ const ROUTES: [name: string, method: string, pattern: RegExp][] = [
     ["editWebhookMessage", "PATCH", /^\/webhooks\/([^/]+)\/([^/]+)\/messages\/([^/]+)$/],
     ["deleteWebhookMessage", "DELETE", /^\/webhooks\/([^/]+)\/([^/]+)\/messages\/([^/]+)$/],
     ["getMember", "GET", /^\/guilds\/([^/]+)\/members\/([^/]+)$/],
+    ["createDM", "POST", /^\/users\/@me\/channels$/],
     ["getUser", "GET", /^\/users\/([^/]+)$/]
 ];
 
@@ -178,6 +180,17 @@ export class TestDiscord {
         const channel = textChannelPayload(id, this.ids.guild);
         this.channels.set(id, channel);
         gatewayActions(this.client).ChannelCreate.handle(channel);
+        return channel;
+    }
+
+    /** Returns a user's DM channel, creating and caching it on first open. */
+    ensureDMChannel(recipient: APIUser): RawDMChannel {
+        const id = `dm-${recipient.id}`;
+        const existing = this.channels.get(id);
+        if (existing?.type === ChannelType.DM) return existing;
+        const channel = dmChannelPayload(id, recipient);
+        this.channels.set(id, channel);
+        addToCache(this.client.channels, channel);
         return channel;
     }
 
@@ -346,6 +359,12 @@ export class TestDiscord {
                 if (!known) throw new ApiFailure(404, 10007, "Unknown Member");
                 return jsonResponse(200, known.member);
             }
+            case "createDM": {
+                const recipientId = typeof req.body.recipient_id === "string" ? req.body.recipient_id : undefined;
+                const known = recipientId ? this.members.get(recipientId) : undefined;
+                if (!known) throw new ApiFailure(404, 10013, "Unknown User");
+                return jsonResponse(200, this.ensureDMChannel(known.user));
+            }
             case "getUser": {
                 const known = this.members.get(first!);
                 if (!known) throw new ApiFailure(404, 10013, "Unknown User");
@@ -416,10 +435,12 @@ export class TestDiscord {
         extra: Partial<APIMessage> = {}
     ): APIMessage {
         const content = typeof body.content === "string" ? body.content : "";
+        const channel = this.channels.get(channelId);
+        const guildId = channel && "guild_id" in channel ? channel.guild_id : undefined;
         return {
             id,
             channel_id: channelId,
-            guild_id: this.ids.guild,
+            ...(guildId ? { guild_id: guildId } : {}),
             author: this.botUser,
             content,
             timestamp: new Date().toISOString(),
@@ -438,7 +459,8 @@ export class TestDiscord {
     }
 
     private createChannelMessage(channelId: string, req: ParsedRequest): APIMessage {
-        this.ensureChannel(channelId);
+        const channel = this.ensureChannel(channelId);
+        const guildId = "guild_id" in channel ? channel.guild_id : undefined;
         const reference = req.body.message_reference as { message_id?: string; fail_if_not_exists?: boolean } | undefined;
         const referenced = reference?.message_id ? this.messages.get(reference.message_id) : undefined;
         if (reference?.message_id && !referenced && reference.fail_if_not_exists !== false) {
@@ -457,7 +479,7 @@ export class TestDiscord {
                           type: 0,
                           message_id: referenced.id,
                           channel_id: referenced.channel_id,
-                          guild_id: this.ids.guild
+                          ...(guildId ? { guild_id: guildId } : {})
                       },
                       referenced_message: referenced
                   }
@@ -528,10 +550,12 @@ export class TestDiscord {
 
     private deleteMessage(message: APIMessage): void {
         this.messages.delete(message.id);
+        const channel = this.channels.get(message.channel_id);
+        const guildId = channel && "guild_id" in channel ? channel.guild_id : undefined;
         gatewayActions(this.client).MessageDelete.handle({
             id: message.id,
             channel_id: message.channel_id,
-            guild_id: this.ids.guild
+            ...(guildId ? { guild_id: guildId } : {})
         });
     }
 

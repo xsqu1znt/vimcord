@@ -529,4 +529,31 @@ describe("Discord emulation", () => {
         // Disposing released the process-wide client slot.
         await (await createTestBot()).destroy();
     });
+
+    it("supports displayAvatarURL() on readable non-numeric user IDs", async () => {
+        const current = await start();
+        const player = current.user("player");
+        const numeric = current.user("123456789012345678");
+
+        expect(player.user.displayAvatarURL()).toContain("/avatars/player/");
+        expect(current.client.user.displayAvatarURL()).toContain("/avatars/bot/");
+        expect(numeric.user.avatar).toBeNull();
+        expect(numeric.user.displayAvatarURL()).toContain("/embed/avatars/");
+    });
+
+    it("opens DM channels and delivers user.send() messages, supporting closed-DM intercepts", async () => {
+        const current = await start();
+        const player = current.user("player");
+
+        const dm = await player.user.send("Hello via DM");
+        expect(dm.content).toBe("Hello via DM");
+        expect(dm.channelId).toBe("dm-player");
+        expect(dm.guildId).toBeNull();
+
+        current.intercept(
+            r => r.kind === "send" && r.path === "/channels/dm-player/messages",
+            () => ({ status: 403, body: { code: 50007, message: "Cannot send messages to this user" } })
+        );
+        await expect(player.user.send("Blocked")).rejects.toMatchObject({ code: 50007 });
+    });
 });

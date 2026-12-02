@@ -42,7 +42,7 @@ Takes the client options (`prefix`, `plugins`, `hooks`, `staff`, `ux`, and the r
 
 It runs the same startup as `login()`: plugins install, `onPluginsInstalled`, modules load, the fake gateway marks the client ready (setting `client.user` and `client.application`), `onReady`, then command listeners attach.
 
-The guild is `bot.guild` (id `"guild"`) and the default channel is `bot.channel` (id `"channel"`). IDs you pick stay readable. Messages and interactions get real snowflakes. Readable IDs aren't snowflakes, so `user.createdAt` and anything else built on `SnowflakeUtil` is meaningless for them.
+The guild is `bot.guild` (id `"guild"`) and the default channel is `bot.channel` (id `"channel"`). IDs you pick stay readable. Messages and interactions get real snowflakes. Readable IDs get a synthetic avatar so `user.displayAvatarURL()` works, but they aren't snowflakes, so `user.createdAt` and other `SnowflakeUtil` getters throw on non-numeric IDs.
 
 ## Users and turns
 
@@ -70,7 +70,7 @@ The guild is `bot.guild` (id `"guild"`) and the default channel is `bot.channel`
     - fail it: throw, and the REST call rejects (retries are off)
     - answer it: return `{ status, body }`, which becomes a real `DiscordAPIError` for a 4xx, such as `{ status: 404, body: { code: 10008, message: "Unknown Message" } }`
 - `bot.until(check)` resolves once `check()` returns a truthy value. It re-checks after each Discord request and each settled turn, never on a timer.
-- Fetching or sending to an unknown channel ID creates a text channel with that ID, so cross-channel code needs no setup.
+- Fetching or sending to an unknown channel ID creates a text channel with that ID, so cross-channel code needs no setup. `user.send()` opens a DM channel (`dm-<userId>`) for any test user.
 
 ## Cleanup and timers
 
