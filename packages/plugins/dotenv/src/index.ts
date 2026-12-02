@@ -11,20 +11,17 @@ export const PLUGIN_DESCRIPTION = "Configures dotEnv to inject environment varia
 /** Installed version of the dotenv plugin. */
 export const PLUGIN_VERSION = getPackageVersion("@vimcord/plugin-dotenv", "packages/plugins/dotenv") ?? "unknown";
 
-/** Loads environment variables before later plugins and login read them. */
+/** Loads environment variables from `.env` before later plugins and login run. */
 export class DotEnvPlugin extends VimcordPlugin {
-    /** Name displayed in logs or command discovery. */
     override name = PLUGIN_NAME;
-    /** Short description displayed to users or in discovery. */
     override description = PLUGIN_DESCRIPTION;
-    /** Version displayed in logs and plugin discovery. */
     override version = PLUGIN_VERSION;
 
     constructor(private config?: DotenvConfigOptions) {
         super();
     }
 
-    /** Acquires plugin resources during client login. */
+    /** Loads environment variables into `process.env`. */
     override install({ client }: VimcordPluginContext): void {
         configDotenv({ quiet: true, ...this.config });
         client.logger.plugin.success("dotenv", "Environment variables injected");

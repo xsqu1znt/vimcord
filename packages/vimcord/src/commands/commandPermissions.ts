@@ -28,54 +28,49 @@ export enum MissingPermissionReason {
     NotBotStaff = "NotBotStaff"
 }
 
-/** Who may use a command. Meeting any one grants access; an empty or omitted object lets everyone through. */
+/** Who may use a command; matching any grant permits access, and an empty object allows everyone. */
 export interface CommandAccess {
-    /** User permissions in the invoking channel. */
+    /** Required user permissions in the invoking channel. */
     permissions?: PermissionResolvable[];
-    /** Specific users. */
+    /** Allowed users. */
     users?: UserResolvable[];
-    /** Holders of these roles in the invoking server or the configured staff server. */
+    /** Allowed roles in the invoking guild or configured staff guild. */
     roles?: RoleResolvable[];
-    /** Grants access to the invoking guild owner. @default false */
+    /** Allow the invoking guild's owner. @default false */
     guildOwner?: boolean;
-    /** Grants access to configured bot staff. @default false */
+    /** Allow configured bot staff. @default false */
     staff?: boolean;
 }
 
-/** Restrictions on who can run a command or subcommand. Everything except `access` must pass. */
+/** Restrictions on who can run a command or subcommand. */
 export interface CommandRestrictions {
-    /** Requires invocation in a guild. @default false */
+    /** Require invocation in a guild. @default false */
     guildOnly?: boolean;
-    /** Permissions the bot must have in the invoking channel. Checked in guilds. */
+    /** Permissions the bot must have in the invoking channel. */
     botPermissions?: PermissionResolvable[];
-    /** Allows other bots to invoke this command. @default false */
+    /** Allow other bots to run this command. @default false */
     allowBots?: boolean;
-    /** Grants access when any configured entry matches; an empty object permits everyone. @default {} */
+    /** Access grants (any match allows access; empty allows everyone). @default {} */
     access?: CommandAccess;
 }
 
-/** A failed permission check, discriminated on `reason`; only the missing-permission and missing-role reasons carry what was missing. */
 type PermissionFailure =
     | {
-          /** Why the check failed. */
           reason: MissingPermissionReason.MissingUserPermissions;
           /** Permissions the user lacks in the invoking channel. */
           missingUserPermissions: PermissionResolvable[];
       }
     | {
-          /** Why the check failed. */
           reason: MissingPermissionReason.MissingBotPermissions;
           /** Permissions the bot lacks in the invoking channel. */
           missingBotPermissions: PermissionResolvable[];
       }
     | {
-          /** Why the check failed. */
           reason: MissingPermissionReason.MissingRole;
           /** Configured roles the user does not hold. */
           missingRoles: RoleResolvable[];
       }
     | {
-          /** Why the check failed. */
           reason: Exclude<
               MissingPermissionReason,
               | MissingPermissionReason.MissingUserPermissions
@@ -84,7 +79,7 @@ type PermissionFailure =
           >;
       };
 
-/** Whether access passed. A failure is discriminated on `reason`, carrying the missing permissions or roles where they apply. */
+/** Result of a permission check; failures discriminate on `reason` and include missing permissions or roles when applicable. */
 export type PermissionTestResult = ModuleTestResult<true> | (ModuleTestResult<false> & PermissionFailure);
 
 type CommandMember = GuildMember | APIInteractionGuildMember | null;
@@ -203,12 +198,7 @@ export function pickRestrictions(options: CommandRestrictions): CommandRestricti
     return { guildOnly, botPermissions, access };
 }
 
-/**
- * Tests hard restrictions before checking whether any configured access grant applies. `guildOnly`, `botPermissions`, and the bot check all must pass; any one `access` entry grants access.
- * @param ctx The command invocation.
- * @param restrictions The command's restrictions.
- * @param allowBots Whether bots may run the command. Defaults to `restrictions.allowBots`.
- */
+/** Evaluates hard restrictions (`guildOnly`, `allowBots`, `botPermissions`) and `access` grants for a command invocation. */
 export function testCommandPermissions<K extends CommandModuleType>(
     ctx: CommandModuleHookContext<K>,
     restrictions: CommandRestrictions,

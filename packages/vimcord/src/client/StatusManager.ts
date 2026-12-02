@@ -19,7 +19,7 @@ export interface VimcordStatusProfile {
     activity: VimcordStatusActivity | VimcordStatusActivity[];
 }
 
-/** Optional environment-specific status profiles. At least one profile is required by `VimcordStatusConfig`. */
+/** Environment-specific status profiles. */
 export interface VimcordEnvironmentStatusConfig {
     /** Status profile used when `client.devMode` is false. */
     production?: VimcordStatusProfile;
@@ -27,17 +27,17 @@ export interface VimcordEnvironmentStatusConfig {
     development?: VimcordStatusProfile;
 }
 
-/** A shared status profile or one or more environment-specific profiles. */
+/** A shared status profile or environment-specific profiles (at least one required). */
 export type VimcordStatusConfig =
     | VimcordStatusProfile
     | (VimcordEnvironmentStatusConfig &
           (
               | {
-                    /** Profile selected when development mode is disabled. */
+                    /** Status profile used when `client.devMode` is false. */
                     production: VimcordStatusProfile;
                 }
               | {
-                    /** Profile selected when development mode is enabled. */
+                    /** Status profile used when `client.devMode` is true. */
                     development: VimcordStatusProfile;
                 }
           ));
@@ -153,7 +153,7 @@ export class StatusManager {
         return this;
     }
 
-    /** Sets a shared or current-environment profile, clearing the activity when that environment is omitted. */
+    /** Sets the status profile for the current environment, or clears presence if omitted. */
     async set(status: VimcordStatusConfig): Promise<this> {
         const profile = this.resolveProfile(status);
         if (!profile) return this.clear();

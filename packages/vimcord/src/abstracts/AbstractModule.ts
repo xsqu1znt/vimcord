@@ -2,34 +2,30 @@ import type { Vimcord } from "@/client/Vimcord.js";
 
 import { createHumanId } from "@/utils/str.js";
 
-/** Whether a module check passed, with failure details when it did not. */
+/** Whether a module check passed, with a reason when it did not. */
 export type ModuleTestResult<Passed extends boolean = boolean> = Passed extends true
     ? {
-          /** Whether the check passed. */
           passed: true;
       }
     : {
-          /** Whether the check passed. */
           passed: false;
-          /** Why the operation stopped or the check failed. */
+          /** Why the check failed. */
           reason: string;
-          /** Error raised while handling the invocation. */
+          /** Error thrown during the check, if any. */
           error?: Error;
       };
 
-/** The environment a module may run in, tested against the client's `devMode`. */
+/** Environment a module is allowed to run in, matched against `client.devMode`. */
 export type ModuleEnvironment = "development" | "production" | "both";
 
-/** Why an invocation stopped before reaching its handler. */
+/** Why a module invocation stopped before reaching its handler. */
 export type ModuleBlock =
     | {
-          /** Discriminator identifying the blocked invocation. */
           kind: "environment";
-          /** Why the operation stopped or the check failed. */
+          /** Why the environment check failed. */
           reason: string;
       }
     | {
-          /** Discriminator identifying the blocked invocation. */
           kind: "running";
       };
 
@@ -55,21 +51,21 @@ export interface ModuleRunResult {
 
 // - - - - - - - - - - - - - - -
 
-/** Client supplied to a module handler. */
+/** Base context passed to a module handler. */
 export interface ModuleContext<Ready extends boolean = true> {
-    /** Client that owns or runs this operation. */
+    /** Owning Vimcord client. */
     client: Vimcord<Ready>;
 }
 
-/** Module and client supplied to lifecycle hooks. */
+/** Context passed to module lifecycle hooks. */
 export interface ModuleHookContext<
     Args extends unknown[] = unknown[],
     Ready extends boolean = true,
     Module = AbstractModule<Args, any, any, any, any>
 > {
-    /** Module whose invocation the hook observes. */
+    /** Module being invoked. */
     module: Module;
-    /** Client that owns or runs this operation. */
+    /** Owning Vimcord client. */
     client: Vimcord<Ready>;
 }
 
@@ -120,17 +116,17 @@ export interface ModuleMetadata {
     tags?: string[];
 }
 
-/** Callbacks that gate invocations and handle blocks or failures. */
+/** Callbacks that gate invocations and handle blocks or errors. */
 export interface ModuleHooks<
     Args extends unknown[] = unknown[],
     HookCTX extends ModuleHookContext<Args, boolean, unknown> = ModuleHookContext<Args>,
     Block = ModuleBlock
 > {
-    /** Gates the handler. Anything but `true` stops the invocation; respond to the user here when you do. */
+    /** Runs before the handler; return anything other than `true` to stop execution. */
     before?(ctx: HookCTX): Promise<boolean> | boolean;
-    /** Handles a blocked invocation; without a hook, commands send their default reply and events ignore it. */
+    /** Called when a check blocks the invocation; defaults to a command reply or no-op for events. */
     onBlocked?(ctx: HookCTX, block: Block): Promise<void> | void;
-    /** Handles a thrown handler or gate; without a hook, the error is logged and commands also send their default reply. */
+    /** Called when `before` or `execute` throws; defaults to logging and (for commands) an error reply. */
     onError?(ctx: HookCTX, error: Error): Promise<void> | void;
 }
 
@@ -140,7 +136,7 @@ export function matchesEnvironment(environment: ModuleEnvironment, devMode: bool
 }
 
 // --- Abstract Module ---
-/** Base for modules with lifecycle hooks and invocation guards. */
+/** Base class for modules with lifecycle hooks and invocation guards. */
 export abstract class AbstractModule<
     Args extends unknown[] = unknown[],
     ModuleCTX extends ModuleContext<boolean> = ModuleContext,
@@ -148,16 +144,16 @@ export abstract class AbstractModule<
     Hooks extends ModuleHooks<Args, HookCTX, any> = ModuleHooks<Args, HookCTX>,
     Block = ModuleBlock
 > {
-    /** Client that owns or runs this operation. */
+    /** Owning Vimcord client, or `null` before registration. */
     readonly client: Vimcord | null = null;
 
-    /** Module kind displayed in logs. */
+    /** Module kind label shown in logs. */
     abstract readonly moduleType: string;
-    /** Stable identifier assigned to this instance. */
+    /** Unique module identifier. */
     readonly id: string;
-    /** Name displayed in logs or command discovery. */
+    /** Module name. */
     readonly name: string;
-    /** Project-defined display and categorization fields. */
+    /** Project-defined display and categorization metadata. */
     readonly metadata: ModuleMetadata;
 
     /** Whether this module may run. */
@@ -299,19 +295,12 @@ export abstract class AbstractModule<
         });
     }
 
-    /**
-     * Runs the module through its enabled, readiness, environment, gate, and single-invocation checks, then its handler. Errors go to `onError` instead of rejecting.
-     * @param args Arguments passed to the module
-     * @returns The handler's return value, or `undefined` when a check stopped it or it threw
-     */
+    /** Runs checks, hooks, and the handler; returns the handler result or `undefined` if blocked or errored. */
     run(...args: Args): Promise<unknown> {
         return this.invoke(args, result => result.response);
     }
 
-    /**
-     * Runs the module and reports whether its main execute function was reached.
-     * @param args Arguments passed to the module
-     */
+    /** Runs the module and returns execution status, response, timing, and any error. */
     runWithResult(...args: Args): Promise<ModuleRunResult> {
         return this.invoke(args, result => result);
     }

@@ -14,12 +14,11 @@ type ContextCommandModuleType = CommandModuleType.MessageContext | CommandModule
 
 /** Shared base for message and user context menu command modules. */
 export abstract class ContextCommandModule<T extends ContextCommandModuleType> extends AbstractCommandModule<T> {
-    /** Module kind displayed in logs. */
     override moduleType: string = "Command:Context";
 
-    /** Discord.js builder or callback configuring the application command. */
+    /** Configured Discord.js context menu builder. */
     readonly builder: ContextMenuCommandBuilder;
-    /** Guild and global application command registration scopes. */
+    /** Resolved guild and global registration scopes. */
     readonly registration: ResolvedAppCommandRegistration;
 
     constructor(

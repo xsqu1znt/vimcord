@@ -46,12 +46,11 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, attempts: number): Prom
 export class MongoosePlugin extends VimcordPlugin {
     override name = PLUGIN_NAME;
     override description = PLUGIN_DESCRIPTION;
-    /** This package's version, or "unknown" when its package.json cannot be read. */
     override version = PLUGIN_VERSION;
 
-    /** The client that installed this plugin; null until install. */
+    /** The client that installed this plugin, or `null` before install. */
     readonly client: Vimcord | null = null;
-    /** Isolated Mongoose instance owned by this plugin, with `runValidators` on by default. */
+    /** Isolated Mongoose instance owned by this plugin, with `runValidators` enabled by default. */
     readonly mongoose: mongoose.Mongoose;
 
     private readonly uri: string | undefined;
@@ -76,7 +75,7 @@ export class MongoosePlugin extends VimcordPlugin {
         this.mongoose.set("runValidators", true);
     }
 
-    /** Acquires plugin resources during client login. */
+    /** Connects to MongoDB and registers the `mongodb` health probe. */
     override async install({ client, health }: VimcordPluginContext): Promise<void> {
         (this as { client: Vimcord | null }).client = client;
         this.mongoose.connection.on("disconnected", this.onDisconnected);
@@ -89,7 +88,7 @@ export class MongoosePlugin extends VimcordPlugin {
         });
     }
 
-    /** Releases resources acquired by the plugin. */
+    /** Disconnects from MongoDB and removes connection listeners. */
     override async uninstall(): Promise<void> {
         this.mongoose.connection.off("disconnected", this.onDisconnected);
         this.mongoose.connection.off("reconnected", this.onReconnected);
@@ -149,11 +148,7 @@ export class MongoosePlugin extends VimcordPlugin {
         await this.mongoose.disconnect();
     }
 
-    /**
-     * Registers a migration on this plugin instance, preserving registration order. Migrations run during `login()` before the gateway connects, so register them before calling it.
-     * @param id Stable unique migration identifier
-     * @param run Migration callback receiving this connected plugin
-     */
+    /** Registers a startup migration by unique ID. Must be called before `login()`. */
     defineMigration(id: string, run: (ctx: MongoosePlugin) => Promise<void>): void {
         if (this.migrationsFinished) {
             throw new MongoosePluginError(`Migration '${id}' was registered after migrations ran; register it before login`);
@@ -213,7 +208,7 @@ export class MongoosePlugin extends VimcordPlugin {
         }
     }
 
-    /** Runs registered migrations sequentially inside `login()`; completed ids are skipped. A failure aborts login. */
+    /** Runs pending migrations in order during `login()`, aborting on failure. */
     override async onPluginsInstalled(): Promise<void> {
         if (!this.migrations.size) {
             this.migrationsFinished = true;

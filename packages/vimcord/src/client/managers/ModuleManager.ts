@@ -29,13 +29,13 @@ export interface AppModuleImports {
 
 /** Directories and filename suffixes for one module kind. */
 export interface AppModuleImportOptions {
-    /** The directories the modules can be found in, relative to the entry file. */
+    /** Directories containing the module files, relative to the entry file. */
     dir: string | string[];
-    /** Imports only files ending with these suffixes; other files are skipped silently. `null` imports every file, and each one must then default-export a module of this entry's type. */
+    /** Filename suffix(es) to import; other files are skipped. Pass `null` to import every `.ts`/`.js` file. */
     suffix: string | string[] | null;
 }
 
-/** Module directories imported by `login()`: per-type entries, or one directory searched for the conventional suffixes. */
+/** Per-type module directories, or a single root directory scanned for conventional suffixes. */
 export type AppModules = string | AppModuleImports;
 
 /** The suffix each module type uses under the `modules: "./dir"` shorthand. */

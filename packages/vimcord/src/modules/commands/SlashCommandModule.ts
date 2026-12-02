@@ -84,20 +84,18 @@ function createRoutePath(interaction: ChatInputCommandInteraction | Autocomplete
     return (group ? `${group}:${subcommand}` : subcommand).trim().toLowerCase();
 }
 
-/** Defines a slash command with typed handlers and autocomplete. */
+/** Slash command with optional subcommand routing and autocomplete. */
 export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.Slash> {
-    /** Command kind used for dispatch. */
     override type: CommandModuleType.Slash = CommandModuleType.Slash;
-    /** Module kind displayed in logs. */
     override moduleType: string = "Command:Slash";
 
-    /** Discord.js builder or callback configuring the application command. */
+    /** Configured Discord.js slash command builder. */
     readonly builder: SlashCommandBuilderResolvable;
-    /** Guild and global application command registration scopes. */
+    /** Resolved guild and global registration scopes. */
     readonly registration: ResolvedAppCommandRegistration;
-    /** Handlers keyed by subcommand name or slash group:subcommand path. */
+    /** Subcommand handlers keyed by name or `group:subcommand`. */
     readonly subcommands: Map<string, ResolvedSlashSubcommand>;
-    /** Handler returning choices for the focused slash option. */
+    /** Fallback autocomplete handler when no subcommand defines one. */
     readonly autocomplete: SlashCommandAutocompleteHandler | undefined;
 
     private readonly configuredExecute: ((ctx: CommandModuleContext<CommandModuleType.Slash>) => unknown) | undefined;
@@ -122,11 +120,7 @@ export class SlashCommandModule extends AbstractCommandModule<CommandModuleType.
         this.configuredExecute = options.execute as typeof this.configuredExecute;
     }
 
-    /**
-     * Answers an autocomplete interaction with the matching subcommand handler, falling back to the module handler. Skips the module pipeline because Discord allows 3 seconds and the interaction cannot report an error.
-     * @param interaction The autocomplete interaction to answer
-     * @returns Whether a handler was found
-     */
+    /** Runs the matching subcommand or fallback autocomplete handler, returning whether one existed. */
     async handleAutocomplete(interaction: AutocompleteInteraction): Promise<boolean> {
         const path = createRoutePath(interaction);
         const handler = (path ? this.subcommands.get(path)?.autocomplete : undefined) ?? this.autocomplete;

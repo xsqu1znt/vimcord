@@ -81,10 +81,7 @@ export class VimcordCLI {
         return this.client;
     }
 
-    /**
-     * Registers a command whose name and aliases are unique across the CLI.
-     * @param command Command to make available through stdin and `/help`.
-     */
+    /** Registers a custom CLI command with a unique lowercase name and aliases. */
     addCommand(command: CLICommand): this {
         const triggers = [command.name, ...(command.aliases ?? [])];
         const existing = new Set(this.commands.flatMap(c => [c.name, ...(c.aliases ?? [])]));

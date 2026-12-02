@@ -56,13 +56,11 @@ export type BetterContainerSectionOptions = {
     | {
           /** Button accessory as a builder or data object. */
           button: ButtonBuilder | Partial<ButtonComponentData>;
-          /** Not accepted when a button accessory is configured. */
           thumbnail?: never;
       }
     | {
-          /** Thumbnail accessory, as a URL or thumbnail data. */
+          /** Thumbnail accessory as a URL or thumbnail data. */
           thumbnail: string | Partial<APIThumbnailComponent>;
-          /** Not accepted when a thumbnail accessory is configured. */
           button?: never;
       }
 );
@@ -83,15 +81,12 @@ export class BetterContainer {
         this.setColor(options.color === undefined ? resolveEmbedColor() : options.color);
     }
 
-    /** Converts the container into Discord API container JSON, which also lets Discord.js accept it as a component. */
+    /** Serializes the container to Discord API JSON. */
     toJSON(): APIContainerComponent {
         return this.container.toJSON();
     }
 
-    /**
-     * Sets the container accent color. A pool is rolled here, once, so serializing or sending never re-rolls it.
-     * @param color Color, random color choices, or null to clear it
-     */
+    /** Sets the accent color (choosing once from an array), or clears it with `null`. */
     setColor(color: ColorResolvable | ColorResolvable[] | null): this {
         const resolved = resolveUxColor(color);
         if (resolved === null) this.container.clearAccentColor();
@@ -104,10 +99,7 @@ export class BetterContainer {
         return this.setColor(null);
     }
 
-    /**
-     * Adds a separator component with an optional visible divider.
-     * @param options Divider visibility and vertical spacing. Defaults to `{}`.
-     */
+    /** Adds a separator component with optional divider and spacing. */
     addSeparator(options: BetterContainerSeparatorOptions = {}): this {
         this.container.addSeparatorComponents(separator => {
             if (options.divider !== undefined) separator.setDivider(options.divider);
@@ -118,20 +110,14 @@ export class BetterContainer {
         return this;
     }
 
-    /**
-     * Adds a text display component. Text that comes out empty adds nothing, so `show && "line"` is safe.
-     * @param text Text content or lines to add
-     */
+    /** Adds a text display component, skipping empty or falsey-only input. */
     addText(text: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[]): this {
         const content = joinLines(text);
         if (content) this.container.addTextDisplayComponents(display => display.setContent(content));
         return this;
     }
 
-    /**
-     * Adds a media gallery component.
-     * @param media Media items to add
-     */
+    /** Adds a media gallery component. */
     addMedia(...media: BetterContainerMediaItem[]): this {
         this.container.addMediaGalleryComponents(gallery => {
             for (const item of media) {
@@ -153,10 +139,7 @@ export class BetterContainer {
         return this;
     }
 
-    /**
-     * Adds a section with optional text and accessory.
-     * @param options Text and button or thumbnail accessory.
-     */
+    /** Adds a section with optional text and a button or thumbnail accessory. */
     addSection(options: BetterContainerSectionOptions): this {
         this.container.addSectionComponents(section => {
             // --- Text ---
@@ -184,10 +167,7 @@ export class BetterContainer {
         return this;
     }
 
-    /**
-     * Adds components in an action row, splitting buttons into rows of 5. Discord doesn't allow buttons and a select in one row, or more than one select, so both throw.
-     * @param components Buttons, or a single select menu
-     */
+    /** Adds an action row of buttons (split into rows of 5) or a single select menu. */
     addRow(...components: MessageActionRowComponentBuilder[]): this {
         const buttons = components.filter(c => c.data.type === ComponentType.Button).length;
         if (buttons && buttons < components.length) {
@@ -207,43 +187,26 @@ export class BetterContainer {
         };
     }
 
-    /**
-     * Sends this container through dynaSend. A fresh interaction reply resolves to `null` unless `withResponse` is set.
-     * @param handler Discord object to send through
-     * @param options Additional dynaSend options
-     */
+    /** Sends this container via `dynaSend`; fresh interaction replies return `null` unless `withResponse: true`. */
     send(
         handler: Message,
         options: DynaSendOptions & {
-            /** Overrides inferred delivery with a follow-up or edit. @default inferred from target */
             method: "edit";
         }
     ): Promise<Message>;
-    /** Sends through a Discord target using inferred delivery. */
     send<T extends MessageSendHandler>(handler: T, options?: DynaSendOptions): Promise<SentMessage<T>>;
-    /** Sends through a Discord target using inferred delivery. */
     send<T extends SendHandler>(handler: T, options: DynaSendOptions & MessageReturningSendOptions): Promise<SentMessage<T>>;
-    /** Sends through a Discord target using inferred delivery. */
     send<T extends SendHandler>(handler: T, options?: DynaSendOptions): Promise<SentMessage<T> | null>;
-    /** Sends through a Discord target using inferred delivery. */
     send(handler: SendHandler, options: DynaSendOptions = {}): Promise<Message | null> {
         return dynaSend(handler, this.toSendOptions(options));
     }
 
-    /**
-     * Sends this container as a follow-up to an interaction.
-     * @param interaction Interaction to follow up on
-     * @param options Additional dynaSend options
-     */
+    /** Sends this container as a follow-up to an interaction. */
     followUp(interaction: InteractionBasedSendHandler, options: DynaSendOptions = {}): Promise<TriggeredMessage> {
         return dynaSend(interaction, { ...this.toSendOptions(options), method: "followUp" });
     }
 
-    /**
-     * Edits a message, or an interaction's reply, to show this container.
-     * @param target Message or interaction to edit
-     * @param options Additional dynaSend options
-     */
+    /** Edits a message or interaction reply to display this container. */
     edit(target: InteractionBasedSendHandler | Message, options: DynaSendOptions = {}): Promise<Message> {
         return dynaSend(target, { ...this.toSendOptions(options), method: "edit" });
     }

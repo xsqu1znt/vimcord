@@ -44,11 +44,7 @@ export async function fetchUser(client: Vimcord, user: UserResolvable | null | u
     return client.users.cache.get(userId) ?? (await client.users.fetch(userId, { cache: true }).catch(() => null));
 }
 
-/**
- * Fetches a guild role after checking the guild's role cache.
- * @param guild Guild that owns the role.
- * @param role Role or role ID to resolve.
- */
+/** Fetches a guild role, checking the guild cache first. */
 export async function fetchRole(
     guild: Guild | null | undefined,
     role: RoleResolvable | null | undefined
@@ -60,11 +56,7 @@ export async function fetchRole(
     return guild.roles.cache.get(roleId) ?? (await guild.roles.fetch(roleId, { cache: true }).catch(() => null));
 }
 
-/**
- * Fetches a guild member after checking the guild's member cache.
- * @param guild Guild that owns the member.
- * @param member Member, user, or user ID to resolve.
- */
+/** Fetches a guild member, checking the guild cache first. */
 export async function fetchMember(
     guild: Guild | null | undefined,
     member: GuildMemberResolvable | null | undefined

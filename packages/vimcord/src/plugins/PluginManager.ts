@@ -71,7 +71,7 @@ export class PluginManager {
         }
     }
 
-    /** Uninstalls every installed plugin in reverse dependency order. They stay registered, so a failed login can retry. */
+    /** Uninstalls all installed plugins in reverse dependency order without unregistering them. */
     async unload(): Promise<void> {
         const errors: unknown[] = [];
         for (const plugin of [...this.loadOrder].reverse()) {

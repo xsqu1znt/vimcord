@@ -68,7 +68,7 @@ export interface HealthProbe {
     id: string;
     /** Human-readable service name. */
     label: string;
-    /** Maximum check duration before the CLI reports the service as unavailable. @default 2000 */
+    /** Maximum check duration in ms before reporting the service as unavailable. @default 2000 */
     timeout?: number;
     /** Measures current service availability. */
     check(context: HealthProbeContext): Promise<HealthProbeResult> | HealthProbeResult;

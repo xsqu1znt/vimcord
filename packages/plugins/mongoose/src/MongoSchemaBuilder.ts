@@ -130,17 +130,17 @@ type WithSession<Options> = Omit<Options, "session"> & { session?: mongoose.Clie
 // `_id` is always a schema path, and its ObjectId values are valid cache keys.
 type CacheKeyPath<Def> = "_id" | (keyof Def & string) | `${keyof Def & string}.${string}`;
 
-/** Mongoose schema options plus an optional lean-document cache, whose `key` is limited to `Key`. */
+/** Mongoose schema options plus an optional lean-document cache. */
 export interface MongoSchemaBuilderOptions<Key extends string = string> extends SchemaOptions {
-    /** Version key stored on documents, or false to omit it. @default false */
+    /** Version key stored on documents, or `false` to omit it. @default false */
     versionKey?: SchemaOptions["versionKey"];
-    /** Caches full lean single-key reads; omit to disable caching. */
+    /** Caches lean single-key `fetch()` reads; omit to disable caching. */
     cache?: {
-        /** The schema path to key the cache on: `_id`, a top-level field of the definition, or a dotted path under one. */
+        /** Schema path to key the cache on (for example `_id` or `"guildId"`). */
         key: Key;
-        /** How long an entry stays valid, in milliseconds. */
+        /** Entry lifetime in milliseconds. */
         ttl: number;
-        /** Maximum retained documents, evicting the oldest insertion first. @default 1000 */
+        /** Maximum cached documents before evicting the oldest entry. @default 1000 */
         maxEntries?: number;
     };
 }
@@ -291,7 +291,7 @@ export class MongoSchemaBuilder<
         return plugin;
     }
 
-    /** Compiles the model on first access and logs a failed background index build; the Mongoose plugin must already be installed. */
+    /** Lazily compiled Mongoose model (requires `MongoosePlugin` to be installed). */
     get model(): BuilderModel<Def, Opts> {
         if (this.compiledModel) return this.compiledModel;
         const plugin = this.getPlugin();
@@ -479,11 +479,7 @@ export class MongoSchemaBuilder<
     }
 
     // --- CRUD Methods ---
-    /**
-     * Counts the documents that match a filter. Without a filter, session, or options other than `maxTimeMS` and `comment`, it returns `estimatedDocumentCount()`, a collection-metadata estimate that skips `countDocuments` middleware.
-     * @param filter The filter used to match documents
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Counts matching documents, or uses `estimatedDocumentCount()` when called without a filter. */
     async count(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: WithSession<mongo.CountOptions & MongooseBaseQueryOptions<LeanDoc<Def, Opts>> & mongo.Abortable>
@@ -500,10 +496,7 @@ export class MongoSchemaBuilder<
         return await model.countDocuments(filter).setOptions(queryOptions);
     }
 
-    /**
-     * Checks whether at least one document exists for a filter.
-     * @param filter The filter used to match documents
-     */
+    /** Returns whether at least one matching document exists. */
     async exists(filter: QueryFilter<LeanDoc<Def, Opts>>, options?: QueryOptions<LeanDoc<Def, Opts>>): Promise<boolean> {
         const model = this.model;
         const resolvedOptions = this.resolveOptions(options);
@@ -522,19 +515,10 @@ export class MongoSchemaBuilder<
         return !!(await model.exists(filter).setOptions(resolvedOptions));
     }
 
-    /**
-     * Creates one hydrated document with validation and save middleware.
-     * @param doc The document to create
-     * @param options The options to pass to Mongoose
-     */
+    /** Creates one hydrated document with validation and save middleware. */
     async create(doc: CreateDocInput<Def, Opts>, options?: CreateOptions): Promise<HydDoc<Def, Opts>>;
-    /**
-     * Creates hydrated documents with validation and save middleware. With a session, they save in series (`ordered: true`) unless `options.ordered` is set.
-     * @param docs The documents to create
-     * @param options The options to pass to Mongoose
-     */
+    /** Creates hydrated documents with validation and save middleware (defaults to `ordered: true` in a session). */
     async create(docs: CreateDocInput<Def, Opts>[], options?: CreateOptions): Promise<HydDoc<Def, Opts>[]>;
-    /** Creates one or more hydrated documents with validation and save middleware. */
     async create(
         docOrDocs: CreateDocInput<Def, Opts> | CreateDocInput<Def, Opts>[],
         options?: CreateOptions
@@ -554,11 +538,7 @@ export class MongoSchemaBuilder<
         return isDocumentArray(docOrDocs) ? created : created[0]!;
     }
 
-    /**
-     * Inserts a batch with Mongoose validation and insertMany middleware, without save middleware.
-     * @param docs Documents to insert
-     * @param options Ordered insertion and session options
-     */
+    /** Inserts multiple documents in one batch, skipping save middleware. */
     async insertMany(
         docs: CreateDocInput<Def, Opts>[],
         options?: Pick<InsertManyOptions, "ordered" | "session" | "limit">
@@ -570,13 +550,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Generates and creates a document, retrying collisions on a single-field unique index at `path`. Uses create(), preserving validation and save middleware. Other duplicate indexes and errors propagate.
-     * @param path Indexed schema path
-     * @param doc Document to create, without `path`; each attempt sets it from `fn`
-     * @param fn Candidate generator
-     * @param maxRetries Collision retries after the initial attempt. Defaults to `10`.
-     */
+    /** Creates a document with a generated value for `path`, retrying duplicate-key collisions up to `maxRetries` times (default `10`). */
     async createUnique<Path extends keyof LeanDoc<Def, Opts> & string>(
         path: Path,
         doc: Omit<CreateDocInput<Def, Opts>, Path>,
@@ -608,12 +582,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Updates one document and returns write counts only, with no document read; use `update` to get the document back. Uses updateOne query middleware.
-     * @param filter Document filter
-     * @param update Update object or aggregation pipeline to apply
-     * @param options Update options; `runValidators: false` skips update validators for this call
-     */
+    /** Updates one document and returns write counts only; use `update()` to get the document back. */
     async updateOne(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>> | UpdateWithAggregationPipeline,
@@ -631,12 +600,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Updates the first matching document, or creates it when no document matches. A literal object projection narrows the inferred return type; hydrated results only drop `_id` for `_id: 0` or `_id: false`.
-     * @param filter The filter used to match the document
-     * @param update The update to apply when a document exists, or create from when it does not
-     * @param options The query options to pass to Mongoose
-     */
+    /** Updates the first matching document, or inserts a new one if none matches, returning the resulting document. */
     async upsert<const Options extends Omit<QueryOptions<LeanDoc<Def, Opts>>, "new" | "returnDocument" | "upsert">>(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>>,
@@ -649,11 +613,7 @@ export class MongoSchemaBuilder<
         })) as unknown as ProjectedWriteDoc<Def, Opts, Options>;
     }
 
-    /**
-     * Deletes the first document that matches a filter.
-     * @param filter The filter used to match the document
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Deletes the first matching document. */
     async delete(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         options?: WithSession<mongo.DeleteOptions & MongooseBaseQueryOptions<LeanDoc<Def, Opts>>>
@@ -667,11 +627,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Deletes every document that matches a filter.
-     * @param filter The filter used to match documents
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Deletes all matching documents. */
     async deleteAll(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         options?: WithSession<mongo.DeleteOptions & MongooseBaseQueryOptions<LeanDoc<Def, Opts>>>
@@ -685,29 +641,18 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Gets the unique values of a top-level schema path across matching documents, flattening array elements.
-     * @param path The top-level schema path to read distinct values from
-     * @param filter The filter used to limit documents
-     * @param options The query options to pass to Mongoose
-     */
+    /** Returns unique values for a top-level field across matching documents. */
     async distinct<Path extends keyof LeanDoc<Def, Opts> & string>(
         path: Path,
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: QueryOptions<LeanDoc<Def, Opts>>
     ): Promise<DistinctValue<LeanDoc<Def, Opts>[Path]>[]>;
-    /**
-     * Gets the unique values of a dotted schema path across matching documents, through nested objects and arrays.
-     * @param path The dotted schema path to read distinct values from, such as `profile.imageUrl`
-     * @param filter The filter used to limit documents
-     * @param options The query options to pass to Mongoose
-     */
+    /** Returns unique values for a dotted field path (such as `"profile.imageUrl"`) across matching documents. */
     async distinct<Path extends string>(
         path: Path & DistinctPath<LeanDoc<Def, Opts>, Path>,
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: QueryOptions<LeanDoc<Def, Opts>>
     ): Promise<DistinctValue<DistinctPathValue<LeanDoc<Def, Opts>, Path>>[]>;
-    /** Reads distinct values from a schema path across matching documents. */
     async distinct(
         path: string,
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
@@ -719,31 +664,22 @@ export class MongoSchemaBuilder<
         return values;
     }
 
-    /**
-     * Fetches the first document that matches a filter, or null when none exists. Lean unless `options.lean` is false. On a cached builder, lean results are typed readonly because a cache hit returns the frozen entry; copy one before changing it.
-     * @param filter The filter used to match the document
-     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
-     */
+    /** Fetches the first matching document (lean by default), or `null` when none exists. */
     async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Set true to throw `DocumentNotFoundError` instead of returning null. @default false */
+            /** Throw `DocumentNotFoundError` instead of returning `null`. @default false */
             required?: false;
         }
     ): Promise<FetchDoc<Def, Opts, Options> | null>;
-    /**
-     * Fetches the first document that matches a filter, throwing `DocumentNotFoundError` when none exists. Lean unless `options.lean` is false. On a cached builder, lean results are typed readonly because a cache hit returns the frozen entry; copy one before changing it.
-     * @param filter The filter used to match the document
-     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
-     */
+    /** Fetches the first matching document (lean by default), throwing `DocumentNotFoundError` when none exists. */
     async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Throws `DocumentNotFoundError` when no matching document exists, so the result is never null. */
+            /** Throw `DocumentNotFoundError` when no document matches. */
             required: true;
         }
     ): Promise<FetchDoc<Def, Opts, Options>>;
-    /** Fetches the first matching document; `required` decides between null and a thrown `DocumentNotFoundError`. */
     async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
@@ -777,11 +713,7 @@ export class MongoSchemaBuilder<
         return result as FetchDoc<Def, Opts, Options> | null;
     }
 
-    /**
-     * Fetches every document that matches a filter.
-     * @param filter The filter used to match documents
-     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
-     */
+    /** Fetches all matching documents (lean by default). */
     async fetchAll<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options
@@ -796,31 +728,22 @@ export class MongoSchemaBuilder<
         return results as ResolvedDoc<Def, Opts, Options>[];
     }
 
-    /**
-     * Fetches the latest document that matches a filter, or null when none exists.
-     * @param filter The filter used to match the document
-     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
-     */
+    /** Fetches the latest matching document (sorted by `createdAt` descending by default), or `null` when none exists. */
     async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Set true to throw `DocumentNotFoundError` instead of returning null. @default false */
+            /** Throw `DocumentNotFoundError` instead of returning `null`. @default false */
             required?: false;
         }
     ): Promise<ResolvedDoc<Def, Opts, Options> | null>;
-    /**
-     * Fetches the latest document that matches a filter, throwing `DocumentNotFoundError` when none exists.
-     * @param filter The filter used to match the document
-     * @param options The query options to pass to Mongoose, including `projection`, which narrows lean result types when it is a literal object
-     */
+    /** Fetches the latest matching document (sorted by `createdAt` descending by default), throwing `DocumentNotFoundError` when none exists. */
     async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /** Throws `DocumentNotFoundError` when no matching document exists, so the result is never null. */
+            /** Throw `DocumentNotFoundError` when no document matches. */
             required: true;
         }
     ): Promise<ResolvedDoc<Def, Opts, Options>>;
-    /** Fetches the latest matching document; `required` decides between null and a thrown `DocumentNotFoundError`. */
     async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: Options & {
@@ -848,12 +771,7 @@ export class MongoSchemaBuilder<
         return result as ResolvedDoc<Def, Opts, Options> | null;
     }
 
-    /**
-     * Updates one document and returns it (the document after the update by default, or null when nothing matched); use `updateOne` when the document is not needed back. Uses findOneAndUpdate query middleware. A literal object projection narrows the inferred return type; hydrated results only drop `_id` for `_id: 0` or `_id: false`.
-     * @param filter The filter used to match the document
-     * @param update The update object or aggregation pipeline to apply
-     * @param options The query options to pass to Mongoose
-     */
+    /** Updates one document and returns the updated document (lean by default), or `null` when nothing matched. */
     async update<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>> | UpdateWithAggregationPipeline,
@@ -876,12 +794,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Updates every document that matches a filter.
-     * @param filter The filter used to match documents
-     * @param update The update object or aggregation pipeline to apply
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Updates all matching documents. */
     async updateAll(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>> | UpdateWithAggregationPipeline,
@@ -900,11 +813,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Runs an aggregation pipeline against the collection.
-     * @param pipeline The aggregation pipeline stages to run
-     * @param options The aggregation options to pass to Mongoose
-     */
+    /** Runs an aggregation pipeline against the collection. */
     async aggregate<Result = unknown>(pipeline: PipelineStage[], options?: AggregateOptions): Promise<Result[]> {
         const model = this.model;
         const writes = pipeline.some(stage => "$out" in stage || "$merge" in stage);
@@ -915,11 +824,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Runs multiple write operations in a single MongoDB command.
-     * @param ops The write operations to run
-     * @param options The bulk write options to pass to Mongoose
-     */
+    /** Runs multiple write operations in a single bulk command. */
     async bulkWrite(
         ops: BulkWriteOperations<Def, Opts>,
         options?: WithSession<MongooseBulkWriteOptions>
@@ -932,11 +837,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Saves multiple hydrated documents in a single bulk write.
-     * @param docs The hydrated documents to save
-     * @param options The bulk write options to pass to Mongoose
-     */
+    /** Saves multiple hydrated documents in a single bulk write. */
     async bulkSave(
         docs: HydDoc<Def, Opts>[],
         options?: WithSession<MongooseBulkSaveOptions>

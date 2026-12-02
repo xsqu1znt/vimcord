@@ -8,34 +8,33 @@ import { uxConfig } from "./uxConfig.js";
 
 type ClickListener = (interaction: MessageComponentInteraction) => unknown;
 
-/** Collector completion passed to onResolve. */
+/** Context passed to `onResolve` when the collector ends. */
 export interface CollectorResolveContext {
-    /** Discord message associated with the operation. */
+    /** Message the collector was attached to. */
     message: Message;
-    /** Why the operation stopped or the check failed. */
+    /** Reason the collector ended. */
     reason: string;
 }
 
-/** Options for configuring the BetterCollector behavior. */
 interface BetterCollectorBaseOptions {
-    /** Users allowed to click; [] permits nobody and "anyone" permits everyone. @default inferred from message trigger */
+    /** Users allowed to click (`[]` allows nobody, `"anyone"` allows everyone). @default inferred from message trigger */
     participants?: ParticipantsOption;
-    /** Rejects a user's clicks while their previous handler is running. @default false */
+    /** Ignore a user's clicks while their previous handler is still running. @default false */
     clickLock?: boolean;
-    /** Ends the collector after this many accepted clicks. */
+    /** End the collector after this many accepted clicks. */
     max?: number;
-    /** Interaction used to send the message, required for ephemeral cleanup. Its user is who triggered the message. */
+    /** Interaction that sent the message; needed for ephemeral cleanup and inferring the triggering user. */
     interaction?: InteractionBasedSendHandler;
-    /** Cleanup action or awaited final payload, applied once after the collector ends. @default "disable" */
+    /** Cleanup action or final edit callback run once the collector ends. @default "disable" */
     onResolve?: OnResolve<CollectorResolveContext>;
-    /** Rejection message; null acknowledges silently. @default UX config's collector.notAParticipantMessage */
+    /** Rejection reply for non-participants, or `null` to acknowledge silently. @default UX config's collector.notAParticipantMessage */
     notAParticipantMessage?: string | null;
 }
 
-/** Participant checks, timing, and cleanup for a component collector. */
+/** Options for `BetterCollector`. */
 export type BetterCollectorOptions = BetterCollectorBaseOptions & TimingOptions;
 
-/** Runs one handler per click, on top of participant filtering, a per-user click lock, and cleanup once it ends. Each click runs the handler for its custom ID, otherwise the wildcard, otherwise an automatic `deferUpdate()`. */
+/** Component collector with participant checks, optional per-user click lock, per-customId handlers, and end cleanup. */
 export class BetterCollector {
     private readonly message: Message;
     private readonly options: BetterCollectorOptions;
@@ -49,21 +48,18 @@ export class BetterCollector {
     private readonly endListeners: ((reason: string) => unknown)[] = [];
     private readonly activeUsers = new Set<string>();
 
-    /**
-     * A message from Vimcord's own sends knows its trigger, so `participants` can be inferred. A raw `channel.send()` or `message.reply()` result has the same type as any other message, so it has to say.
-     * @throws When `participants` is omitted and the message has no trigger, outside of a DM
-     */
+    /** Attaches a collector to a message; messages without an inferred trigger require `participants` or `interaction` outside DMs. */
     constructor(message: TriggeredMessage, options?: BetterCollectorOptions);
     constructor(
         message: Message,
         options: BetterCollectorOptions &
             (
                 | {
-                      /** Users permitted to click; an empty list permits nobody. */
+                      /** Users allowed to click (`[]` allows nobody, `"anyone"` allows everyone). */
                       participants: ParticipantsOption;
                   }
                 | {
-                      /** Discord interaction that triggered the handler. */
+                      /** Interaction that sent the message. */
                       interaction: InteractionBasedSendHandler;
                   }
             )
@@ -152,20 +148,10 @@ export class BetterCollector {
         await handleResolveAction(this.message, result, undefined, this.options.interaction);
     }
 
-    /**
-     * Registers the one handler for a custom ID. A second handler for the same ID throws.
-     * @param customId The customId of the component to handle
-     * @param fn The function to run when the component is clicked
-     */
+    /** Registers the handler for a specific component `customId` (throws if already registered). */
     on(customId: string, fn: ClickListener): this;
-
-    /**
-     * Registers the one wildcard handler, for custom IDs with no handler of their own. A second wildcard throws.
-     * @param fn The function to run when a component with no handler is clicked
-     */
+    /** Registers a fallback handler for clicks with no matching `customId` handler (throws if already registered). */
     on(fn: ClickListener): this;
-
-    /** Registers a listener for the selected event or component. */
     on(customIdOrFn: string | ClickListener, fn?: ClickListener): this {
         if (typeof customIdOrFn === "function") {
             if (this.wildcard) throw new Error("[BetterCollector] A wildcard handler is already registered");
@@ -180,34 +166,25 @@ export class BetterCollector {
         return this;
     }
 
-    /**
-     * Observes every accepted click, awaited in registration order before the click's handler. It can't block the handler: its return value is ignored and errors are only logged.
-     * @param fn The function to run on each accepted click
-     */
+    /** Runs a listener before the click handler on every accepted click. */
     onCollect(fn: ClickListener): this {
         this.collectListeners.push(fn);
         return this;
     }
 
-    /**
-     * Registers a callback for when the collector ends, which runs before `onResolve`.
-     * @param fn Function called with the end reason
-     */
+    /** Registers a listener called with the end reason before `onResolve` runs. */
     onEnd(fn: (reason: string) => unknown): this {
         this.endListeners.push(fn);
         return this;
     }
 
-    /** Restarts the configured idle or timeout window after work outside component collection, such as a modal. */
+    /** Restarts the idle or timeout timer. */
     resetTimer(): this {
         this.collector.resetTimer();
         return this;
     }
 
-    /**
-     * Stop the collector manually.
-     * @param reason Reason reported to end listeners. Defaults to `"manual"`.
-     */
+    /** Stops the collector with the given reason (default `"manual"`). */
     stop(reason: string = "manual"): void {
         this.collector.stop(reason);
     }

@@ -18,10 +18,10 @@ import { uxConfig } from "./uxConfig.js";
 
 export type PromptButtonResolvable = ButtonBuilder | ((button: ButtonBuilder) => ButtonBuilder);
 
-/** How a button prompt was answered. `"timeout"` also covers a collector stopped externally with no user decision. */
+/** Outcome of a button prompt (`"timeout"` includes external stops with no click). */
 export type PromptStatus = "confirmed" | "rejected" | "custom" | "timeout";
 
-/** User-facing confirm and reject button overrides. */
+/** Confirm and reject button overrides. */
 export interface PromptMessageButtonOptions {
     /** Confirm button override. @default UX config's prompt.buttons.confirm */
     confirm?: PromptButtonResolvable;
@@ -29,20 +29,19 @@ export interface PromptMessageButtonOptions {
     reject?: PromptButtonResolvable;
 }
 
-/** Send fields accepted directly on `promptMessage` options. */
 type PromptSendFields = Omit<DynaSendOptions, "components" | "withResponse">;
 
-/** Options for sending a button-based confirmation prompt. */
+/** Options for `promptMessage()`. */
 export interface PromptMessageBaseOptions extends PromptSendFields {
-    /** Users allowed to click; required when the target has no trigger. @default inferred from target trigger */
+    /** Users allowed to click; required when the target has no trigger. @default inferred from target */
     participants?: ParticipantsOption;
-    /** Embed displayed above the decision buttons; `null` suppresses the default confirmation embed. @default UX config's prompt title and description when no other content is supplied */
+    /** Embed shown above the buttons, or `null` to suppress the default prompt embed. @default UX config's default prompt embed when no other content is provided */
     embed?: EmbedResolvable | null;
     /** Confirm and reject button overrides. @default UX config's prompt.buttons */
     buttons?: PromptMessageButtonOptions;
-    /** Up to three buttons resolving with status "custom" and their customId. @default [] */
+    /** Up to 3 extra buttons that resolve with `status: "custom"` and their `customId`. @default [] */
     extraButtons?: ButtonBuilder[];
-    /** Cleanup action or awaited final payload, applied once after the decision. @default "disable" */
+    /** Cleanup action or final edit callback run once the prompt resolves. @default "disable" */
     onResolve?: OnResolve<PromptResolveContext>;
 }
 
@@ -118,12 +117,7 @@ function highlightPromptComponents(
     });
 }
 
-/**
- * Sends a confirmation prompt and waits for confirm or reject.
- * @param handler Discord target used to send the prompt
- * @param options Prompt content, delivery, decision buttons, participant access, and cleanup settings. Defaults to `{}`.
- * @throws Before sending, when replying to a bot's message outside of a DM without `participants`
- */
+/** Sends a confirmation prompt with buttons and resolves with the user's choice or `"timeout"`. */
 export function promptMessage<T extends SendHandler>(
     handler: T,
     ...args: ParticipantSendArgs<
@@ -131,13 +125,12 @@ export function promptMessage<T extends SendHandler>(
         [options?: PromptMessageOptions & InferredSendOptions<T>],
         [
             options: PromptMessageOptions & {
-                /** Users permitted to click; an empty list permits nobody. */
+                /** Users allowed to click (`[]` allows nobody, `"anyone"` allows everyone). */
                 participants: ParticipantsOption;
             }
         ]
     >
 ): Promise<PromptMessageResult>;
-/** Sends decision buttons and resolves with the user's choice or timeout. */
 export async function promptMessage(handler: SendHandler, options: PromptMessageOptions = {}): Promise<PromptMessageResult> {
     const { participants, embed, buttons, extraButtons = [], onResolve, idle, timeout, ...sendOptions } = options;
     const timingOptions = timeout !== undefined ? { timeout } : { idle };

@@ -20,31 +20,31 @@ import { StatusManager } from "./StatusManager.js";
 import { VimcordLogger } from "./VimcordLogger.js";
 
 export type VimcordEvents = {
-    /** Returns the new Vimcord client. */
+    /** Emitted when a Vimcord client is constructed. */
     create: [Vimcord];
-    /** Returns the destroyed Vimcord instance. */
+    /** Emitted after the Vimcord client is destroyed. */
     destroy: [Vimcord];
-    /** Returns the ready Vimcord client. */
+    /** Emitted when the Vimcord client becomes ready. */
     ready: [Vimcord];
 };
 
-/** Discord.js client options plus Vimcord's own settings, all flat. */
+/** Discord.js client options plus Vimcord settings. */
 export interface VimcordClientOptions extends ClientOptions, Partial<AppGlobals> {
-    /** Bot staff, read back through `client.staff`. */
+    /** Bot staff configuration, exposed on `client.staff`. */
     staff?: StaffOptions;
-    /** Plugins installed by login in dependency order. @default [] */
+    /** Plugins installed during `login()` in dependency order. @default [] */
     plugins?: VimcordPlugin[];
-    /** Module directories imported by `login()`. A string such as `"./src"` loads `.slash`, `.prefix`, `.mctx`, `.uctx`, and `.event` files under it. */
+    /** Module directories imported by `login()`. A path string loads `.slash`, `.prefix`, `.mctx`, `.uctx`, and `.event` files under it. */
     modules?: AppModules;
     /** Message prefixes. Omit to listen only for application commands. */
     prefix?: CommandPrefix;
     /** Treat a mention of the bot as a prefix. @default false */
     allowMention?: boolean;
-    /** Sync application commands once the client is ready: global commands, plus guild commands in the guilds modules name. Stale remote commands in those scopes are deleted. A failure is logged and the bot keeps running. @default true */
+    /** Sync global and guild application commands on ready, pruning stale remote commands. @default true */
     syncCommands?: boolean;
-    /** Command hooks: top-level ones run for every command, `prefix`, `slash`, and `context` for one command type. */
+    /** Global command hooks: top-level hooks apply to all commands; `prefix`, `slash`, and `context` scope to one kind. */
     hooks?: GlobalCommandHooks;
-    /** UX defaults for embeds, prompts, paginators, and command replies, merged over the built-in ones. `devMode` follows the client's. */
+    /** UX defaults merged over the built-in config (`devMode` follows the client). */
     ux?: PartialDeep<Omit<UxConfig, "devMode">>;
 }
 
@@ -204,10 +204,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         this.startupBannerHandle = undefined;
     }
 
-    /**
-     * Starts plugins, startup hooks, modules, routing, and the Discord gateway.
-     * @param token Discord bot token. Defaults to `TOKEN_DEV` in dev mode, otherwise `TOKEN`.
-     */
+    /** Installs plugins, loads modules, attaches command routing, and logs in. Defaults to `TOKEN_DEV` in dev mode, otherwise `TOKEN`. */
     override async login(token?: string): Promise<string> {
         if (this.loginStarted) throw new VimcordError("login() was already called on this client", "CLIENT_ERROR");
         this.loginStarted = true;
@@ -280,10 +277,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         if (errors.length) throw new AggregateError(errors, "Failed to destroy Vimcord cleanly");
     }
 
-    /**
-     * Waits for the client to be ready.
-     * @param timeout Maximum wait in milliseconds. Defaults to `60_000`.
-     */
+    /** Waits for the client to become ready, returning `false` if `timeout` (default `60_000`ms) expires. */
     async awaitReady(timeout: number = 60_000): Promise<boolean> {
         if (this.isReady()) return true;
 
@@ -310,26 +304,17 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         for (const finish of [...this.awaitReadyWaiters]) finish(ready);
     }
 
-    /**
-     * Fetches a guild, first checking if the guild is cached.
-     * @param options The ID or options to fetch
-     */
+    /** Fetches a guild, checking the cache first unless `force` is set. */
     async fetchGuild(options: string | FetchGuildOptions | null | undefined): Promise<Guild | null> {
         return fetchGuild(this, options);
     }
 
-    /**
-     * Fetches a user, first checking if the user is cached.
-     * @param user The ID or user to fetch
-     */
+    /** Fetches a user, checking the cache first. */
     async fetchUser(user: UserResolvable | null | undefined): Promise<User | null> {
         return fetchUser(this, user);
     }
 
-    /**
-     * Resolves the role IDs a user holds in the configured staff guild, regardless of the guild a command is invoked in. Uses Discord.js's member cache and shares concurrent lookups for the same user.
-     * @param userId The ID of the user to check
-     */
+    /** Returns the role IDs a user holds in the configured staff guild, sharing concurrent lookups. */
     async getStaffGuildRoleIds(userId: string): Promise<string[]> {
         if (!this.staff.guildId) return [];
 
@@ -350,10 +335,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         }
     }
 
-    /**
-     * Checks whether a user is configured as bot staff.
-     * @param userId The ID of the user to test
-     */
+    /** Checks whether a user is configured as bot staff. */
     async isBotStaff(userId: string): Promise<boolean> {
         if (this.staff.users.includes(userId)) return true;
         if (!this.staff.roles.length) return false;

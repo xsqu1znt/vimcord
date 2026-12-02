@@ -32,11 +32,7 @@ function findWorkspacePackageVersion(packageName: string, packagePath: string, c
     return findWorkspacePackageVersion(packageName, packagePath, parentDir);
 }
 
-/**
- * Resolves a package version from the consuming app or workspace fallback.
- * @param packageName The package name to read the version from
- * @param workspacePath The path to the package inside this monorepo, relative to the workspace root
- */
+/** Reads a package version from `node_modules`, falling back to `workspacePath` inside a monorepo. */
 export function getPackageVersion(packageName: string, workspacePath: string): string | null {
     try {
         const packageEntry = PACKAGE_REQUIRE.resolve(packageName);

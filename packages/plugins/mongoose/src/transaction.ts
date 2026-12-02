@@ -30,11 +30,7 @@ export function abort(message: string): never {
     throw new TransactionAbort(message);
 }
 
-/**
- * Runs a transaction with an inherited builder session, then invalidates the cache keys its builder writes touched after commit or rollback.
- * @param fn Callback receiving the transaction session; the driver may retry it
- * @param options MongoDB transaction options
- */
+/** Runs a callback inside a MongoDB transaction; builder calls inside automatically inherit its session. */
 export async function useTransaction<T>(
     fn: (session: ClientSession) => Promise<T>,
     options?: mongo.TransactionOptions
@@ -56,15 +52,11 @@ export async function useTransaction<T>(
     }
 }
 
-/**
- * Runs a transaction and returns its result: `{ success: true, value }` on commit, or `{ success: false, error }` after `abort(message)` rolls it back.
- * @param fn Callback receiving the transaction session; the driver may retry it
- * @param options MongoDB transaction options, plus `fallback`
- */
+/** Runs a transaction, returning `{ success: true, value }` on commit or `{ success: false, error }` on `abort()`. */
 export async function transaction<T>(
     fn: (session: ClientSession) => Promise<T>,
     options: mongo.TransactionOptions & {
-        /** Message returned for unexpected errors, which are logged. Without it, unexpected errors rethrow. */
+        /** Error message returned for unexpected failures; omit to rethrow them. */
         fallback?: string;
     } = {}
 ): Promise<TransactionResult<T>> {

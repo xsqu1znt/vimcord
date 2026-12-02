@@ -13,15 +13,15 @@ import { uxConfig } from "./uxConfig.js";
 // --- Participants ---
 export type Participant = GuildMember | User | string;
 
-/** Who may click. An empty list lets nobody click. `"anyone"` is the only way to open a message to everyone. */
+/** Users allowed to click (`[]` allows nobody, `"anyone"` allows everyone). */
 export type ParticipantsOption = Participant[] | "anyone";
 
-/** Send options for a target whose `participants` are left to be inferred. Editing a message rules that out, because it might be the bot's own message, which says nothing about who triggered it. */
+/** Send options when `participants` is inferred from the target (disallows `method: "edit"` on messages). */
 export type InferredSendOptions<T> = [Extract<T, Message>] extends [never]
     ? DynaSendOptions
     : DynaSendOptions & { method?: Exclude<SendMethod, "edit"> };
 
-/** The trailing arguments of a send that starts a collector. `Explicit` always works, while `Inferred`, which leaves out `participants`, only works when the target has a trigger. The `[T]` wrapper stops a union from distributing, so a union containing a guild channel needs `Explicit` too. */
+/** Trailing arguments for collector-backed sends; requires explicit `participants` when `T` has no trigger. */
 export type ParticipantSendArgs<T, Inferred extends unknown[], Explicit extends unknown[]> = [T] extends [
     TriggeredSendHandler
 ]
@@ -71,18 +71,16 @@ export function assertTargetHasTrigger(
 }
 
 // --- Timing ---
-/** Idle or absolute timeout, never both. With neither, the UX config's `defaultIdle` applies. */
+/** Idle or absolute timeout (never both); defaults to `uxConfig.defaultIdle`. */
 export type TimingOptions =
     | {
           /** Milliseconds without an accepted click before ending. @default UX config's defaultIdle */
           idle?: number;
-          /** Not accepted when idle timing is configured. */
           timeout?: never;
       }
     | {
           /** Absolute duration in milliseconds before ending. */
           timeout?: number;
-          /** Not accepted when an absolute timeout is configured. */
           idle?: never;
       };
 

@@ -55,13 +55,12 @@ export type PaginatorNav = "short" | "long";
 
 /** A page with ordinary message content, embeds, or attachments. */
 export interface OrdinaryPaginatorPage {
-    /** Text sent in the message. */
+    /** Message text. */
     content?: string;
-    /** Embeds attached to the message. */
+    /** Embeds attached to the page. */
     embeds?: (EmbedResolvable | BetterEmbed)[];
-    /** Attachments included with the message. */
+    /** File attachments included with the page. */
     files?: PageFile[];
-    /** Not accepted for this page or chapter source. */
     containers?: never;
 }
 
@@ -69,11 +68,9 @@ export interface OrdinaryPaginatorPage {
 export interface ComponentsV2PaginatorPage {
     /** Components V2 containers forming this page. */
     containers: (BetterContainer | ContainerBuilder)[];
-    /** Attachments included with the message. */
+    /** File attachments included with the page. */
     files?: PageFile[];
-    /** Not accepted for this page or chapter source. */
     content?: never;
-    /** Not accepted for this page or chapter source. */
     embeds?: never;
 }
 
@@ -88,42 +85,34 @@ export interface PageIndex {
     /** Zero-based page index within the chapter. */
     nested: number;
 }
-/** Chapter select menu appearance and optional stable value. */
+/** Chapter select menu option data with an optional stable `value`. */
 export interface ChapterData extends Omit<SelectMenuComponentOptionData, "value"> {
-    /** Stable select value preserved across chapter replacement. @default generated chapter ID */
+    /** Stable select value preserved across `replaceChapters()`. @default generated chapter ID */
     value?: string;
 }
-/** Static chapter; value preserves selection across reordering in replaceChapters. */
+/** Chapter with static pages. */
 export interface PaginatorStaticChapter extends ChapterData {
     /** Static pages belonging to this chapter. */
     pages: Chapter;
-    /** Not accepted for this page or chapter source. */
     load?: never;
-    /** Not accepted for this page or chapter source. */
     pageCount?: never;
-    /** Not accepted for this page or chapter source. */
     page?: never;
 }
-/** Chapter loaded once, the first time it's opened. */
+/** Chapter whose pages are loaded once when first opened. */
 export interface PaginatorLoadedChapter extends ChapterData {
     /** Loads all pages when this chapter is first opened. */
     load: PaginatorChapterLoader;
-    /** Not accepted for this page or chapter source. */
     pages?: never;
-    /** Not accepted for this page or chapter source. */
     pageCount?: never;
-    /** Not accepted for this page or chapter source. */
     page?: never;
 }
-/** Chapter that loads each page as it's opened. */
+/** Chapter that loads one page at a time on demand. */
 export interface PaginatorPagedChapter extends ChapterData {
     /** Number of pages available from the page loader. */
     pageCount: number;
-    /** Loads one zero-based page from this chapter. */
+    /** Loads a single page by zero-based index. */
     page: PaginatorPageLoader;
-    /** Not accepted for this page or chapter source. */
     pages?: never;
-    /** Not accepted for this page or chapter source. */
     load?: never;
 }
 /** A chapter's menu label with static pages, a chapter loader, or a page loader. */
@@ -161,11 +150,11 @@ export type PaginatorLoadingHook = (
     destination: PageIndex
 ) => PageResolvable | null | undefined | Promise<PageResolvable | null | undefined>;
 
-/** Paginator completion passed to onResolve after pending navigation finishes. */
+/** Context passed to `onResolve` when the paginator ends. */
 export interface PaginatorResolveContext {
-    /** Discord message associated with the operation. */
+    /** Paginator message. */
     message: Message;
-    /** Why the operation stopped or the check failed. */
+    /** Reason the paginator ended. */
     reason: string;
 }
 
@@ -853,19 +842,19 @@ export class Paginator {
         await this.emit("postTimeout", this.state.message ?? message);
     }
 
-    /** Registers a listener for the selected event or component. */
+    /** Registers a listener for a paginator event (`paginate`, `collect`, `preTimeout`, `postTimeout`). */
     on<K extends keyof PaginationEventMap>(event: K, listener: (...args: PaginationEventMap[K]) => unknown): this {
         this.listeners[event].push({ fn: listener, once: false });
         return this;
     }
 
-    /** Registers a listener removed after its first event. */
+    /** Registers a one-time listener for a paginator event. */
     once<K extends keyof PaginationEventMap>(event: K, listener: (...args: PaginationEventMap[K]) => unknown): this {
         this.listeners[event].push({ fn: listener, once: true });
         return this;
     }
 
-    /** Registers a handler for a custom paginator component. */
+    /** Registers a handler for a custom component `customId`. */
     onComponent(
         customId: string,
         listener: (interaction: MessageComponentInteraction) => unknown,
@@ -875,10 +864,7 @@ export class Paginator {
         return this;
     }
 
-    /**
-     * Adds a chapter with static pages, a once-loaded chapter, or individually loaded pages.
-     * @param chapter The chapter's source and its select menu data
-     */
+    /** Adds a static, lazy-loaded, or per-page chapter to the paginator. */
     addChapter(chapter: PaginatorChapterInput): this {
         const { pages, load, pageCount, page, ...data } = chapter;
         if (pages) return this.addChapterSource({ kind: "static", pages }, data);
@@ -904,10 +890,7 @@ export class Paginator {
         return this;
     }
 
-    /**
-     * Replaces static chapters and re-renders, preserving the chapter value and clamping its page. Chapters without values preserve their position; a removed chapter returns to the first page.
-     * @param chapters Replacement pages and chapter menu data
-     */
+    /** Replaces all chapters with static ones and re-renders, preserving the active chapter and clamping its page. */
     async replaceChapters(chapters: PaginatorStaticChapter[]): Promise<void> {
         if (!chapters.length) throw new Error("[Paginator] Cannot replace chapters with an empty list");
         if (chapters.length > 25) throw new Error("[Paginator] Chapter select menus can only contain 25 chapters");
@@ -1010,38 +993,31 @@ export class Paginator {
         return this.state.message;
     }
 
-    /**
-     * Sends the paginator and starts collecting navigation clicks.
-     * @param handler Discord target to send through
-     * @param options Message payload and participants allowed to navigate.
-     * @throws Before sending, when replying to a bot's message outside of a DM without `participants`
-     */
+    /** Sends the paginator and starts collecting clicks; targets without a trigger require `participants`. */
     send<T extends SendHandler>(
         handler: T,
         ...args: ParticipantSendArgs<
             T,
             [
                 options?: InferredSendOptions<T> & {
-                    /** Users permitted to click; an empty list permits nobody. */
+                    /** Users allowed to navigate (`[]` allows nobody, `"anyone"` allows everyone). */
                     participants?: ParticipantsOption;
                 }
             ],
             [
                 options: DynaSendOptions & {
-                    /** Users permitted to click; an empty list permits nobody. */
+                    /** Users allowed to navigate (`[]` allows nobody, `"anyone"` allows everyone). */
                     participants: ParticipantsOption;
                 }
             ]
         >
     ): Promise<Message>;
-    /** Sends through a Discord target using inferred delivery. */
     async send(
         handler: SendHandler,
         {
             participants,
             ...options
         }: DynaSendOptions & {
-            /** Users permitted to click; an empty list permits nobody. */
             participants?: ParticipantsOption;
         } = {}
     ): Promise<Message> {

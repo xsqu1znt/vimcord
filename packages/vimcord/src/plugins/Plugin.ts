@@ -1,33 +1,33 @@
 import type { HealthProbe } from "@/cli/types.js";
 import type { Vimcord } from "@/client/Vimcord.js";
 
-/** Plugin-owned contribution registration. Health probes are removed automatically on uninstall. */
+/** Context passed to a plugin during install; registered health probes are removed on uninstall. */
 export interface VimcordPluginContext {
     /** Client installing the plugin. */
     client: Vimcord;
-    /** Client-scoped service health contribution API. */
+    /** Registers client-scoped health probes shown in the CLI `/ping` command. */
     health: {
-        /** Registers a health probe. */
+        /** Registers a health probe for this plugin. */
         register(probe: HealthProbe): void;
     };
 }
 
-/** Base for plugins installed and released by the client lifecycle. */
+/** Base class for plugins managed by the client lifecycle. */
 export abstract class VimcordPlugin {
-    /** Name displayed in logs or command discovery. */
+    /** Unique plugin name shown in logs and startup output. */
     abstract name: string;
-    /** Short description displayed in plugin discovery. */
+    /** Short description of the plugin. */
     description?: string;
-    /** Version displayed in plugin discovery. */
+    /** Plugin version string. */
     version?: string;
 
-    /** Plugin names that must be installed first. @default [] */
+    /** Names of plugins that must be installed before this one. @default [] */
     dependencies?: string[];
 
-    /** Installs the plugin and registers any client-scoped contributions. */
+    /** Installs the plugin and registers any client contributions. */
     abstract install(context: VimcordPluginContext): Promise<void> | void;
-    /** Runs during `login()` once every plugin is installed, before modules load and the gateway connects. Use it for work that needs other plugins. Throwing aborts login and uninstalls every plugin. */
+    /** Runs during `login()` after every plugin is installed, before modules load and the gateway connects. */
     onPluginsInstalled?(context: VimcordPluginContext): Promise<void> | void;
-    /** Releases plugin-owned resources. Registered health probes are removed automatically afterward. */
+    /** Releases plugin resources on destroy or failed login. */
     uninstall?(): Promise<void> | void;
 }

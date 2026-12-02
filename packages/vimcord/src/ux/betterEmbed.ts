@@ -17,27 +17,27 @@ import { resolveEmbedColor, resolveUxColor } from "./uxConfig.js";
 
 /** Embed author text with an optional icon and link. */
 export interface BetterEmbedAuthor {
-    /** Text displayed in this embed block. */
+    /** Author name. */
     text: string;
-    /** Icon URL; null removes the icon. */
+    /** Icon URL, or `null` to omit. */
     icon?: string | null;
-    /** URL opened when this text is clicked. */
+    /** URL opened when the author name is clicked. */
     hyperlink?: string | null;
 }
 
 /** Embed title text with an optional link. */
 export interface BetterEmbedTitle {
-    /** Text displayed in this embed block. */
+    /** Title text. */
     text: string;
-    /** URL opened when this text is clicked. */
+    /** URL opened when the title is clicked. */
     hyperlink?: string | null;
 }
 
 /** Embed footer text with an optional icon. */
 export interface BetterEmbedFooter {
-    /** Text displayed in this embed block. */
+    /** Footer text. */
     text: string;
-    /** Icon URL; null removes the icon. */
+    /** Icon URL, or `null` to omit. */
     icon?: string | null;
 }
 
@@ -109,7 +109,7 @@ export class BetterEmbed {
         };
     }
 
-    /** Creates the Discord payload directly from stored data. Setters only update data; this runs at the `toJSON()`/`send()` boundary, so a random `color` pool and `timestamp: true` resolve exactly once per serialization, not once per setter call. */
+    /** Serializes the embed to Discord API JSON, resolving any color pool and `timestamp: true` at call time. */
     toJSON(): APIEmbed {
         const author = normalizeTextBlock(this.data.author);
         const title = normalizeTextBlock(this.data.title);
@@ -162,110 +162,72 @@ export class BetterEmbed {
         return embed;
     }
 
-    /**
-     * Creates a new BetterEmbed using this embed's data with optional overrides.
-     * @param overrides Content and appearance overrides. Defaults to `{}`.
-     */
+    /** Creates a copy of this embed with optional field overrides. */
     clone(overrides: Partial<BetterEmbedData> = {}): BetterEmbed {
         return new BetterEmbed({ ...this.data, ...overrides });
     }
 
-    /**
-     * Sets the embed author.
-     * @param author Author text, author options, or null to clear it
-     */
+    /** Sets the embed author, or clears it with `null`. */
     setAuthor(author: string | BetterEmbedAuthor | null): this {
         this.data.author = author;
         return this;
     }
 
-    /**
-     * Sets the embed title.
-     * @param title Title text, title options, or null to clear it
-     */
+    /** Sets the embed title, or clears it with `null`. */
     setTitle(title: string | BetterEmbedTitle | null): this {
         this.data.title = title;
         return this;
     }
 
-    /**
-     * Sets the embed description.
-     * @param description Description text, description lines, or null to clear it
-     */
+    /** Sets the embed description or conditional lines, or clears it with `null`. */
     setDescription(description: BetterEmbedData["description"]): this {
         this.data.description = description ?? null;
         return this;
     }
 
-    /**
-     * Sets the embed thumbnail URL.
-     * @param url Thumbnail URL or null to clear it
-     */
+    /** Sets the thumbnail URL, or clears it with `null`. */
     setThumbnail(url: string | null): this {
         this.data.thumbnailUrl = url;
         return this;
     }
 
-    /**
-     * Sets the embed image URL.
-     * @param url Image URL or null to clear it
-     */
+    /** Sets the main image URL, or clears it with `null`. */
     setImage(url: string | null): this {
         this.data.imageUrl = url;
         return this;
     }
 
-    /**
-     * Sets the embed footer.
-     * @param footer Footer text, footer options, or null to clear it
-     */
+    /** Sets the embed footer, or clears it with `null`. */
     setFooter(footer: string | BetterEmbedFooter | null): this {
         this.data.footer = footer;
         return this;
     }
 
-    /**
-     * Sets the embed color.
-     * @param color Color, random color choices, or null to clear it
-     */
+    /** Sets the embed color or random color pool, or clears it with `null`. */
     setColor(color: ColorResolvable | ColorResolvable[] | null): this {
         this.data.color = color;
         return this;
     }
 
-    /**
-     * Sets the embed timestamp.
-     * @param timestamp Timestamp value, true for the current time, or null to clear it
-     */
+    /** Sets the embed timestamp (`true` uses serialization time), or clears it with `null`. */
     setTimestamp(timestamp: number | boolean | Date | null): this {
         this.data.timestamp = timestamp;
         return this;
     }
 
-    /**
-     * Appends fields to the embed.
-     * @param fields Fields to append
-     */
+    /** Appends fields to the embed, ignoring `null` and `undefined` entries. */
     addFields(...fields: (APIEmbedField | null | undefined)[]): this {
         this.data.fields = [...this.data.fields, ...fields];
         return this;
     }
 
-    /**
-     * Replaces all embed fields.
-     * @param fields Fields to set
-     */
+    /** Replaces all embed fields, ignoring `null` and `undefined` entries. */
     setFields(...fields: (APIEmbedField | null | undefined)[]): this {
         this.data.fields = fields;
         return this;
     }
 
-    /**
-     * Removes and inserts fields at the given index.
-     * @param index Index to start changing fields at
-     * @param deleteCount Number of fields to remove
-     * @param fields Fields to insert
-     */
+    /** Removes `deleteCount` fields starting at `index` and inserts any new fields there. */
     spliceFields(index: number, deleteCount: number, ...fields: APIEmbedField[]): this {
         const updatedFields = [...this.data.fields];
         updatedFields.splice(index, deleteCount, ...fields);
@@ -273,39 +235,29 @@ export class BetterEmbed {
         return this;
     }
 
-    /**
-     * Sends this embed through dynaSend. A fresh interaction reply resolves to `null` unless `withResponse` is set.
-     * @param handler Discord object to send through
-     * @param options Additional dynaSend options
-     * @param overrides Data to apply to a cloned embed before sending
-     */
+    /** Sends this embed via `dynaSend`, applying optional `overrides` to a clone; fresh interaction replies return `null` unless `withResponse: true`. */
     send(
         handler: Message,
         options: DynaSendOptions & {
-            /** Overrides inferred delivery with a follow-up or edit. @default inferred from target */
             method: "edit";
         },
         overrides?: Partial<BetterEmbedData>
     ): Promise<Message>;
-    /** Sends through a Discord target using inferred delivery. */
     send<T extends MessageSendHandler>(
         handler: T,
         options?: DynaSendOptions,
         overrides?: Partial<BetterEmbedData>
     ): Promise<SentMessage<T>>;
-    /** Sends through a Discord target using inferred delivery. */
     send<T extends SendHandler>(
         handler: T,
         options: DynaSendOptions & MessageReturningSendOptions,
         overrides?: Partial<BetterEmbedData>
     ): Promise<SentMessage<T>>;
-    /** Sends through a Discord target using inferred delivery. */
     send<T extends SendHandler>(
         handler: T,
         options?: DynaSendOptions,
         overrides?: Partial<BetterEmbedData>
     ): Promise<SentMessage<T> | null>;
-    /** Sends through a Discord target using inferred delivery. */
     send(
         handler: SendHandler,
         options: DynaSendOptions = {},
@@ -317,20 +269,12 @@ export class BetterEmbed {
         return dynaSend(handler, sendOptions);
     }
 
-    /**
-     * Sends this embed as a follow-up to an interaction.
-     * @param interaction Interaction to follow up on
-     * @param options Additional dynaSend options
-     */
+    /** Sends this embed as a follow-up to an interaction. */
     followUp(interaction: InteractionBasedSendHandler, options: DynaSendOptions = {}): Promise<TriggeredMessage> {
         return dynaSend(interaction, { ...options, embeds: [this, ...(options.embeds ?? [])], method: "followUp" });
     }
 
-    /**
-     * Edits a message, or an interaction's reply, to show this embed.
-     * @param target Message or interaction to edit
-     * @param options Additional dynaSend options
-     */
+    /** Edits a message or interaction reply to display this embed. */
     edit(target: InteractionBasedSendHandler | Message, options: DynaSendOptions = {}): Promise<Message> {
         return dynaSend(target, { ...options, embeds: [this, ...(options.embeds ?? [])], method: "edit" });
     }

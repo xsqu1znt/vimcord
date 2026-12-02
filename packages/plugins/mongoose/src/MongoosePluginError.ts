@@ -1,6 +1,6 @@
 import { PluginError } from "vimcord";
 
-/** Thrown for plugin misuse and failures, such as a missing connection; `DocumentNotFoundError` extends it. */
+/** Error thrown for Mongoose plugin failures, such as a missing connection. */
 export class MongoosePluginError extends PluginError {
     constructor(message: string) {
         super(message);

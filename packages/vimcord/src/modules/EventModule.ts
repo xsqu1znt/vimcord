@@ -22,34 +22,33 @@ type EventModuleHookContext<Event extends keyof VimcordClientEvents, Args extend
 > &
     EventModuleContext<Event, Args>;
 
-/** The context an event handler receives, for annotating a handler declared apart from its `EventModule`. */
+/** Context passed to an `EventModule` handler for event `E`. */
 export type EventContext<E extends keyof VimcordClientEvents> = EventModuleContext<E, VimcordClientEvents[E]>;
 
-/** Event identity, invocation rules, hooks, and event handler. */
+/** Options for creating an `EventModule`. */
 export interface EventModuleOptions<
     Event extends keyof VimcordClientEvents = keyof VimcordClientEvents,
     Args extends VimcordClientEvents[Event] = VimcordClientEvents[Event]
 > extends Omit<ModuleOptions<Args, EventModuleContext<Event, Args>, EventModuleHookContext<Event, Args>>, "name"> {
-    /** Name shown in logs and used by `getByName`. Names need not be unique. @default the event name */
+    /** Module name used in logs and `getByName()`. @default the event name */
     name?: string;
-    /** Waits for readiness before handling this event. @default false */
+    /** Wait for the client to be ready before running. @default false */
     requiresReady?: boolean;
-    /** The client event to trigger on. */
+    /** Discord.js client event to listen for. */
     event: Event;
-    /** Whether this event should be executed only once then unregistered. @default false */
+    /** Unregister after running once. @default false */
     once?: boolean;
 }
 
-/** Runs a module handler for a Discord.js client event. */
+/** Handles a Discord.js client event as a Vimcord module. */
 export class EventModule<
     Event extends keyof VimcordClientEvents = keyof VimcordClientEvents,
     Args extends VimcordClientEvents[Event] = VimcordClientEvents[Event]
 > extends AbstractModule<Args, EventModuleContext<Event, Args>, EventModuleHookContext<Event, Args>> {
-    /** Module kind displayed in logs. */
     override moduleType: string = "Event";
-    /** Discord.js event that triggers the module. */
+    /** Discord.js client event that triggers this module. */
     readonly event: Event;
-    /** Registers a listener removed after its first event. */
+    /** Whether this module unregisters after firing once. */
     readonly once: boolean;
 
     constructor(options: EventModuleOptions<Event, Args>) {

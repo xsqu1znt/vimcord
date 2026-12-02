@@ -59,22 +59,21 @@ export type SendHandler =
     | GuildMember
     | User;
 export type InteractionBasedSendHandler = CommandInteraction | RepliableInteraction | MessageComponentInteraction;
-/** Targets that always hand back the sent message. A fresh interaction reply only does with `withResponse`. */
+/** Targets that always return the sent message without `withResponse`. */
 export type MessageSendHandler = Exclude<SendHandler, InteractionBasedSendHandler>;
-/** Options that guarantee an interaction send hands back its message. */
+/** Options that guarantee an interaction send returns its message. */
 export type MessageReturningSendOptions = { withResponse: true } | { method: SendMethod };
 
-/** Targets whose sent message says who may click it. A guild channel's doesn't. */
+/** Targets whose sent message identifies the user who triggered it. */
 export type TriggeredSendHandler = Exclude<SendHandler, GuildTextBasedChannel>;
 
 declare const triggered: unique symbol;
-/** A message known to have a trigger, so `BetterCollector` can infer `participants`. A type-only marker. */
+/** Branded `Message` whose triggering user can be inferred by `BetterCollector`. */
 export type TriggeredMessage = Message & {
-    /** Marks a message whose invoking user can be inferred. */
     readonly [triggered]: true;
 };
 
-/** The message a send to `T` hands back. */
+/** Message type returned by sending to `T`. */
 export type SentMessage<T> = [T] extends [TriggeredSendHandler] ? TriggeredMessage : Message;
 
 export type EmbedResolvable = NonNullable<BaseMessageOptions["embeds"]>[number];
@@ -266,34 +265,25 @@ function scheduleDelete(message: Message, delay: number): void {
     }, delay);
 }
 
-/**
- * Sends through an inferred Discord transport, returning null for fresh interaction replies without withResponse.
- * @param handler The Discord.js object to send the message through
- * @param options Message options (content, embeds, flags, etc.). At least one content-bearing field is required.
- */
+/** Sends a message through an interaction, message, channel, member, or user; fresh interaction replies return `null` unless `withResponse: true`. */
 export function dynaSend(
     handler: Message,
     options: RequiredDynaSendOptions & {
-        /** Overrides inferred delivery with a follow-up or edit. @default inferred from target */
         method: "edit";
     }
 ): Promise<Message>;
-/** Sends message content through an interaction, message, channel, member, or user. */
 export function dynaSend<T extends MessageSendHandler>(
     handler: T,
     options: RequiredDynaSendOptions
 ): Promise<SentMessage<T>>;
-/** Sends message content through an interaction, message, channel, member, or user. */
 export function dynaSend<T extends SendHandler>(
     handler: T,
     options: RequiredDynaSendOptions & MessageReturningSendOptions
 ): Promise<SentMessage<T>>;
-/** Sends message content through an interaction, message, channel, member, or user. */
 export function dynaSend<T extends SendHandler>(
     handler: T,
     options: RequiredDynaSendOptions
 ): Promise<SentMessage<T> | null>;
-/** Sends message content through an interaction, message, channel, member, or user. */
 export async function dynaSend(handler: SendHandler, options: RequiredDynaSendOptions): Promise<Message | null> {
     const { method: requested, deleteAfter, ...data } = options;
     const sendMethod = resolveSendMethod(handler, requested);

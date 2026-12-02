@@ -33,19 +33,18 @@ export interface StaffGlobals {
     guildId: string | null;
 }
 
-/** Staff roles require a server to check them in. */
+/** Staff users, roles, and the guild used to check staff roles. */
 export type StaffOptions = {
     /** User IDs granted bot staff access. @default [] */
     users?: string[];
 } & (
     | {
-          /** Omit roles when no staff guild is configured. */
           roles?: never;
           /** Guild used for staff role checks. */
           guildId?: string;
       }
     | {
-          /** Role IDs granted staff access in the configured guild. @default [] */
+          /** Role IDs granted staff access in `guildId`. @default [] */
           roles: string[];
           /** Guild used for staff role checks. */
           guildId: string;

@@ -41,15 +41,13 @@ function buildSubcommands(options: PrefixCommandModuleOptions) {
     return { subcommands, names };
 }
 
-/** Routes text commands and subcommands from configured prefixes. */
+/** Prefix-triggered text command with optional aliases and subcommands. */
 export class PrefixCommandModule extends AbstractCommandModule<CommandModuleType.Prefix> {
-    /** Command kind used for dispatch. */
     override type: CommandModuleType.Prefix = CommandModuleType.Prefix;
-    /** Module kind displayed in logs. */
     override moduleType: string = "Command:Prefix";
-    /** Additional triggers that resolve to this command. */
+    /** Lowercase aliases that also trigger this command. */
     readonly aliases: string[];
-    /** Handlers keyed by lowercase canonical subcommand name. Aliases resolve to these names. */
+    /** Subcommand handlers keyed by lowercase canonical name. */
     readonly subcommands: Map<string, ResolvedPrefixSubcommand>;
 
     private readonly subcommandNames: Map<string, string>;

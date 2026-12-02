@@ -47,9 +47,9 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
     CommandModuleHooks<T>,
     CommandBlock
 > {
-    /** Command kind used for dispatch. */
+    /** Command kind (`Slash`, `Prefix`, `MessageContext`, or `UserContext`). */
     abstract readonly type: T;
-    /** Defers the interaction before the handler runs. */
+    /** Deferral behavior applied before running the handler. */
     readonly deferReply?: CommandDeferReply;
     /** Guild, bot-permission, and access rules; `undefined` when there are none, so commands can skip the test. */
     protected readonly restrictions: CommandRestrictions | undefined;
@@ -59,20 +59,20 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
         string,
         { allowBots?: boolean; restrictions?: CommandRestrictions }
     >();
-    /** Callbacks for invocation gates, blocks, and errors. */
+    /** Command lifecycle hooks. */
     declare readonly hooks: CommandModuleHooks<T>;
-    /** Short description displayed to users or in discovery. */
+    /** Short command description. */
     readonly description?: string;
-    /** Project-defined display and categorization fields. */
+    /** Project-defined display and categorization metadata. */
     declare readonly metadata: CommandModuleMetadata;
 
     constructor(
         options: CommandModuleBaseOptions<T> & {
-            /** Whether to require a guild for the handler. */
+            /** Require invocation in a guild. */
             guildOnly?: boolean;
-            /** Defers the interaction before the handler runs. */
+            /** Defer the interaction before the handler runs. */
             deferReply?: CommandDeferReply;
-            /** Runs the module or command handler. */
+            /** Command handler. */
             execute(ctx: CommandModuleContext<T>): unknown;
         }
     ) {

@@ -39,7 +39,7 @@ interface SyncResult {
 
 type CommandPrefixResult = string | string[] | null;
 
-/** Message prefixes to listen for. A function runs once per message, sync or async; returning `null` ignores the message. */
+/** Static prefix, list of prefixes, or per-message resolver (returning `null` ignores the message). */
 export type CommandPrefix = string | string[] | ((message: Message) => CommandPrefixResult | Promise<CommandPrefixResult>);
 
 export interface CommandRoutingOptions extends DispatchMessageOptions {
@@ -144,10 +144,7 @@ export class CommandManager {
         this.messageListener = undefined;
     }
 
-    /**
-     * Returns slash and context commands that match the provided filter.
-     * @param options Filter options.
-     */
+    /** Returns slash and context commands matching the optional filter. */
     getAllAppCommands(
         options: CommandFilter = {}
     ): (SlashCommandModule | MessageContextCommandModule | UserContextCommandModule)[] {
@@ -158,19 +155,12 @@ export class CommandManager {
         ];
     }
 
-    /**
-     * Returns context commands that match the provided filter.
-     * @param options Filter options.
-     */
+    /** Returns context commands matching the optional filter. */
     getAllContextCommands(options: CommandFilter = {}): (MessageContextCommandModule | UserContextCommandModule)[] {
         return [...this.context.message.getAll(options), ...this.context.user.getAll(options)];
     }
 
-    /**
-     * Pushes global app commands to the bot application. Modules that are disabled or whose `environment` excludes the current mode are left out. Without a filter it is a full sync that also deletes remote global commands no pushed module matches; a filtered push never deletes.
-     * @param options Filter options.
-     * @returns Whether command synchronization completed.
-     */
+    /** Pushes global app commands to Discord. Unfiltered calls also prune stale remote global commands. */
     async push(options: CommandFilter = {}): Promise<boolean> {
         const client = await this.getReadyClient("push app commands");
         if (!client) return false;
@@ -204,10 +194,7 @@ export class CommandManager {
         return true;
     }
 
-    /**
-     * Pulls app commands from the bot application.
-     * @returns Whether command removal completed.
-     */
+    /** Clears all global app commands from Discord. */
     async pull(): Promise<boolean> {
         const client = await this.getReadyClient("pull app commands");
         if (!client) return false;
@@ -218,11 +205,7 @@ export class CommandManager {
         return true;
     }
 
-    /**
-     * Pushes app commands to guilds. With `guilds`, each target gets every matching command except those registered to other guilds. Without it, only commands with `registration.guilds` are pushed, to the guilds they name. Modules that are disabled or whose `environment` excludes the current mode are left out of every payload, though the guilds they name are still targeted. Without a filter, remote commands in each targeted guild that are not in its payload are deleted; a filtered push never deletes. A failed guild is logged and the rest continue.
-     * @param options Filter options and explicit target guilds.
-     * @returns Whether every targeted guild synchronized.
-     */
+    /** Pushes app commands to explicit `guilds`, or to each guild named in `registration.guilds`. Unfiltered calls prune stale remote commands per guild. */
     async pushByGuild(options: CommandFilter & { guilds?: string[] } = {}): Promise<boolean> {
         const client = await this.getReadyClient("push app commands by guild");
         if (!client) return false;
@@ -286,11 +269,7 @@ export class CommandManager {
         return !failed;
     }
 
-    /**
-     * Pulls app commands from each guild the bot application is in.
-     * @param options Filter options.
-     * @returns Whether command removal completed.
-     */
+    /** Clears app commands from the specified guilds, or from every cached guild when omitted. */
     async pullByGuild(options: { guilds?: string[] } = {}): Promise<boolean> {
         const client = await this.getReadyClient("pull app commands by guild");
         if (!client) return false;

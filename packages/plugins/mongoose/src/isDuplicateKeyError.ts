@@ -1,8 +1,4 @@
-/**
- * Recognizes MongoDB duplicate-key errors, optionally restricted to a field in keyPattern.
- * @param error Error to inspect
- * @param path Optional indexed field
- */
+/** Returns whether an error is a MongoDB duplicate-key error, optionally for a specific indexed `path`. */
 export function isDuplicateKeyError(error: unknown, path?: string): boolean {
     if (error === null || typeof error !== "object") return false;
     if (!("code" in error && error.code === 11000) && !("codeName" in error && error.codeName === "DuplicateKey")) {
