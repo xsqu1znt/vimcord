@@ -363,7 +363,7 @@ export class BetterModal<Fields extends object = Record<never, never>> {
 
         try {
             const timeout = options.timeout ?? uxConfig.modal.timeout;
-            modalSubmit = await awaitRoutedModal(interaction.client, this.customId, timeout);
+            modalSubmit = await awaitRoutedModal(interaction.client, this.customId, timeout, interaction.user.id);
         } catch (error) {
             if (isModalTimeout(error)) return null;
             throw error;

@@ -674,10 +674,22 @@ describe("Paginator collection and navigation", () => {
 });
 
 describe("Paginator loaders and API boundaries", () => {
-    it("preserves the previous chapter when reloading removes the current page", async () => {
+    it("moves to the last page when reloading shrinks the current chapter", async () => {
+        const loader = vi.fn().mockResolvedValueOnce(["A", "B", "C"]).mockResolvedValue(["New A", "New B"]);
+        const paginator = new Paginator({ timeout: 1000 }).addChapter({ label: "Data", load: loader });
+        await sendPaginator(paginator);
+        await paginator.setPage(0, 2);
+        await paginator.reloadChapter();
+
+        expect(vi.mocked(dynaSend).mock.lastCall?.[1].content).toBe("New B");
+        await paginator.setPage(0, 0);
+        expect(vi.mocked(dynaSend).mock.lastCall?.[1].content).toBe("New A");
+    });
+
+    it("preserves the previous chapter when reloading fails", async () => {
         const error = vi.spyOn(console, "error").mockImplementation(() => {});
         const previousPages = ["A", "B", "C"];
-        const loader = vi.fn().mockResolvedValueOnce(previousPages).mockResolvedValue(["New A"]);
+        const loader = vi.fn().mockResolvedValueOnce(previousPages).mockRejectedValue(new Error("Load failed"));
         const paginator = new Paginator({ timeout: 1000, onLoading: () => "Loading" }).addChapter({
             label: "Data",
             load: loader
@@ -1054,6 +1066,42 @@ describe("Paginator acknowledgement and snapshots", () => {
         expect(i.update).toHaveBeenCalledWith(expect.objectContaining({ content: "B", flags: 4, withResponse: true }));
         expect(editMessage).not.toHaveBeenCalled();
         expect(message.edit).not.toHaveBeenCalled();
+    });
+});
+
+describe("Paginator message edits", () => {
+    it("keeps the send options' content on pages that set none", async () => {
+        const paginator = new Paginator({ pages: [new EmbedBuilder().setTitle("0"), "Page 1"], timeout: 1000 });
+        const { message, collector } = createMessage();
+        vi.mocked(dynaSend).mockResolvedValue(message as never);
+        await paginator.send({} as never, { content: "Header" });
+        expect(vi.mocked(dynaSend).mock.lastCall?.[1].content).toBe("Header");
+
+        const next = createInteraction("paginator:next");
+        collector.emit("collect", next);
+        await settle();
+        expect(next.update).toHaveBeenCalledWith(expect.objectContaining({ content: "Page 1" }));
+    });
+
+    it("edits through an already acknowledged click instead of the sending interaction's webhook", async () => {
+        const { message, collector } = createMessage();
+        Object.assign(message, { id: "reply", editable: false });
+        const editMessage = vi.fn().mockResolvedValue(message);
+        const handler = Object.assign(Object.create(BaseInteraction.prototype), {
+            user: { id: "user" },
+            webhook: { editMessage }
+        });
+        vi.mocked(dynaSend).mockResolvedValue(message as never);
+        await new Paginator({ pages: ["A", "B"], timeout: 1000 }).send(handler);
+
+        const next = Object.assign(createInteraction("paginator:next"), {
+            deferred: true,
+            editReply: vi.fn().mockResolvedValue(message)
+        });
+        collector.emit("collect", next);
+        await settle();
+        expect(next.editReply).toHaveBeenCalledWith(expect.objectContaining({ content: "B" }));
+        expect(editMessage).not.toHaveBeenCalled();
     });
 });
 

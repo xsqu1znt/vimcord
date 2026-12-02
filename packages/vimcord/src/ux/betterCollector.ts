@@ -47,6 +47,8 @@ export class BetterCollector {
     private readonly collectListeners: ClickListener[] = [];
     private readonly endListeners: ((reason: string) => unknown)[] = [];
     private readonly activeUsers = new Set<string>();
+    /** Click handlers still running, which `onResolve` waits for so a `max: 1` end can't race them. */
+    private readonly pendingClicks = new Set<Promise<void>>();
 
     /** Attaches a collector to a message; messages without an inferred trigger require `participants` or `interaction` outside DMs. */
     constructor(message: TriggeredMessage, options?: BetterCollectorOptions);
@@ -85,7 +87,11 @@ export class BetterCollector {
         this.collector.collected.set = () => this.collector.collected;
         this.collector.users.set = () => this.collector.users;
 
-        this.collector.on("collect", interaction => this.handleCollect(interaction));
+        this.collector.on("collect", interaction => {
+            const click = this.handleCollect(interaction);
+            this.pendingClicks.add(click);
+            void click.finally(() => this.pendingClicks.delete(click));
+        });
         this.collector.on("end", (_collected, reason) => {
             this.handleEnd(reason).catch(err => console.error("[BetterCollector] Resolution error:", err));
         });
@@ -142,6 +148,7 @@ export class BetterCollector {
             }
         }
 
+        await Promise.allSettled(this.pendingClicks);
         const onResolve = this.options.onResolve ?? "disable";
         const result = typeof onResolve === "function" ? await onResolve({ message: this.message, reason }) : onResolve;
         if (isMessageGone(reason)) return;

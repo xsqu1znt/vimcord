@@ -276,6 +276,27 @@ it("always resolves on an extra button, with its customId", async () => {
     await expect(pending).resolves.toMatchObject({ status: "custom", customId: "voucher" });
 });
 
+it("keeps a ButtonBuilder override's own fields, borrowing only the default style", async () => {
+    const { message, collector } = createFakeMessage();
+    vi.mocked(dynaSend).mockResolvedValue(message);
+    const pending = promptMessage({} as never, {
+        timeout: 1000,
+        buttons: {
+            confirm: new ButtonBuilder().setEmoji("👍"),
+            reject: (button: ButtonBuilder) => button.setLabel("Nope")
+        }
+    });
+    await new Promise(resolve => setImmediate(resolve));
+
+    const row = vi.mocked(dynaSend).mock.lastCall![1].components![0] as ActionRowBuilder<ButtonBuilder>;
+    const [confirm, reject] = row.components.map(c => c.toJSON());
+    expect(confirm).toMatchObject({ custom_id: "prompt:confirm", style: ButtonStyle.Success, emoji: { name: "👍" } });
+    expect(confirm).not.toHaveProperty("label");
+    expect(reject).toMatchObject({ label: "Nope", style: ButtonStyle.Danger });
+    collector.emit("end", [], "time");
+    await pending;
+});
+
 describe("prompt defaults", () => {
     const row = {
         toJSON: () => ({ type: ComponentType.ActionRow, components: [{ type: ComponentType.Button, custom_id: "a" }] })

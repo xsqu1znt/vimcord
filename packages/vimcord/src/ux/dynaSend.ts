@@ -116,7 +116,6 @@ const EXCLUDE_EPHEMERAL = [MessageFlags.Ephemeral] as const;
 const MAX_BUTTONS_PER_ROW = 5;
 const EXCLUDE_EPHEMERAL_AND_SUPPRESS = [MessageFlags.Ephemeral, MessageFlags.SuppressNotifications] as const;
 
-// Checks if response is a deferred channel message with source
 /** Splits row components into action rows of 5. Callers check the components can share a row. */
 export function chunkIntoRows(
     components: readonly MessageActionRowComponentBuilder[]
@@ -249,9 +248,9 @@ function executeSend(
     }
 }
 
-// Schedules automatic deletion of a message after a delay
-// Warns if delay is less than 1 second (Discord limitation)
-function scheduleDelete(message: Message, delay: number): void {
+// Schedules automatic deletion of a message after a delay, warning below 1 second (Discord limitation).
+// An interaction's webhook deletes what the bot can't, such as ephemeral replies.
+function scheduleDelete(handler: SendHandler, message: Message, delay: number): void {
     if (delay < 1000) {
         console.warn(`[DynaSend] Delete delay is less than 1 second (${delay}ms). Is this intentional?`);
     }
@@ -259,6 +258,7 @@ function scheduleDelete(message: Message, delay: number): void {
     setTimeout(async () => {
         try {
             if (message.deletable) await message.delete();
+            else if (handler instanceof BaseInteraction) await handler.webhook.deleteMessage(message);
         } catch (error) {
             console.error("[DynaSend] Error deleting message:", error);
         }
@@ -296,7 +296,7 @@ export async function dynaSend(handler: SendHandler, options: RequiredDynaSendOp
     }
     const message = await executeSend(handler, sendMethod, data);
     if (options.withResponse && !message) throw new Error("[DynaSend] Discord did not return the sent message");
-    if (deleteAfter && message) scheduleDelete(message, deleteAfter);
+    if (deleteAfter && message) scheduleDelete(handler, message, deleteAfter);
 
     return message;
 }

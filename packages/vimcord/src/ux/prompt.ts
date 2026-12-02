@@ -70,10 +70,16 @@ const PROMPT_CUSTOM_IDS = {
     reject: "prompt:reject"
 } as const;
 
+/** A builder override replaces the default button, borrowing only its style; a function edits a copy of it. */
 function createPromptButton(fallback: ButtonBuilder, customId: string, override?: PromptButtonResolvable): ButtonBuilder {
-    const button = typeof override === "function" ? override(new ButtonBuilder(fallback.data)) : override;
+    const data =
+        typeof override === "function"
+            ? override(new ButtonBuilder(fallback.data)).data
+            : override
+              ? { style: fallback.data.style, ...override.data }
+              : fallback.data;
 
-    return new ButtonBuilder({ ...fallback.data, ...button?.data }).setCustomId(customId);
+    return new ButtonBuilder(data).setCustomId(customId);
 }
 
 function buildPromptRow(

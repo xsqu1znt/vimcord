@@ -445,7 +445,7 @@ export class Paginator {
         return pages;
     }
 
-    /** Loads a page and returns the index it landed on, which moves back when a page loader shrinks its chapter. */
+    /** Loads a page and returns the index it landed on, which moves back to the last page when a loader shrinks its chapter. */
     private async loadPage(index: PageIndex): Promise<{ page: PageResolvable; index: PageIndex }> {
         const chapter = this.getChapter(index.chapter);
         const { source } = chapter;
@@ -462,7 +462,11 @@ export class Paginator {
                 index = { chapter: index.chapter, nested: source.pageCount - 1 };
                 page = await source.loader(index.nested, context);
             }
-        } else page = (await this.loadChapter(chapter))[index.nested];
+        } else {
+            const pages = await this.loadChapter(chapter);
+            if (index.nested >= pages.length) index = { chapter: index.chapter, nested: pages.length - 1 };
+            page = pages[index.nested];
+        }
         if (!page) throw new Error(`[Paginator] Could not find page at index ${index.nested}`);
         this.validatePageFormat(page);
         return { page, index };
@@ -521,7 +525,7 @@ export class Paginator {
     ): RequiredDynaSendOptions & { components: SendableComponent[] } {
         const data: DynaSendOptions = {
             ...options,
-            content: "",
+            content: options.content ?? "",
             embeds: [],
             files: [],
             components: [],
@@ -580,13 +584,16 @@ export class Paginator {
             this.state.message = response.resource?.message ?? message;
             return this.state.message;
         }
+        if (this.state.interaction) {
+            // A responded click carries a fresh token, so it outlives the sending interaction's 15-minute webhook
+            this.state.message =
+                interaction && canUpdateInteraction(interaction)
+                    ? await interaction.editReply(editOptions)
+                    : await this.state.interaction.webhook.editMessage(message.id, editOptions);
+            return this.state.message;
+        }
         const { deleteAfter: _deleteAfter, ...editData } = data;
-        this.state.message = this.state.interaction
-            ? await this.state.interaction.webhook.editMessage(message.id, editOptions)
-            : await dynaSend(message, {
-                  ...editData,
-                  method: "edit"
-              });
+        this.state.message = await dynaSend(message, { ...editData, method: "edit" });
         return this.state.message;
     }
 
@@ -905,7 +912,8 @@ export class Paginator {
                 return { id, option, source: { kind: "static", pages } };
             }
         );
-        await this.navigationPromise;
+        // Another click can start a navigation before this resumes, and runExclusive skips the replacement while one runs
+        while (this.navigationPromise) await this.navigationPromise;
         const replace = async () => {
             const id = this.chapters[this.state.index.chapter]?.id;
             const found = replacement.findIndex(c => c.id === id);

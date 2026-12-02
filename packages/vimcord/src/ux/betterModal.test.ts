@@ -26,7 +26,7 @@ function createSource(result: unknown) {
     const source = {
         awaitModalSubmit: vi.fn().mockResolvedValue(result)
     };
-    return { ...source, client: source };
+    return { ...source, client: source, user: { id: "user" } };
 }
 
 describe("BetterModal component limit", () => {
@@ -73,7 +73,9 @@ describe("BetterModal submission results", () => {
                 .mockRejectedValue(new TimeoutError(DiscordjsErrorCodes.InteractionCollectorError, "time"))
         };
 
-        const result = await new BetterModal().awaitSubmit({ ...source, client: source } as never, { timeout: 1000 });
+        const result = await new BetterModal().awaitSubmit({ ...source, client: source, user: { id: "user" } } as never, {
+            timeout: 1000
+        });
 
         expect(result).toBeNull();
     });
@@ -86,7 +88,9 @@ describe("BetterModal submission results", () => {
         failedDeferral.deferUpdate.mockRejectedValue(deferralError);
 
         await expect(
-            new BetterModal().awaitSubmit({ ...failedCollection, client: failedCollection } as never, { timeout: 1000 })
+            new BetterModal().awaitSubmit({ ...failedCollection, client: failedCollection, user: { id: "user" } } as never, {
+                timeout: 1000
+            })
         ).rejects.toBe(collectionError);
         await expect(
             new BetterModal().awaitSubmit(createSource(failedDeferral) as never, {

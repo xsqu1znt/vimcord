@@ -100,6 +100,29 @@ describe("dynaSend transport", () => {
         expect(send.mock.calls[1]![0].components).toBe(built);
     });
 
+    it("deletes an ephemeral reply through the interaction's webhook after deleteAfter", async () => {
+        vi.useFakeTimers();
+        try {
+            const { handler, send } = target(BaseInteraction.prototype);
+            const message = { id: "reply", deletable: false, delete: vi.fn() };
+            const deleteMessage = vi.fn().mockResolvedValue(undefined);
+            Object.defineProperty(handler, "webhook", { value: { deleteMessage } });
+            send.mockResolvedValue(message);
+
+            await dynaSend(handler, {
+                content: "Bye",
+                method: "followUp",
+                flags: MessageFlags.Ephemeral,
+                deleteAfter: 5000
+            });
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(deleteMessage).toHaveBeenCalledExactlyOnceWith(message);
+            expect(message.delete).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("throws rather than return nothing when the message was asked for", async () => {
         const { handler } = target(BaseInteraction.prototype);
         await expect(dynaSend(handler, { content: "Response", withResponse: true })).rejects.toThrow(/did not return/);

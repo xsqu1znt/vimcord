@@ -388,11 +388,11 @@ describe.each(["legacy", "routed"] as const)("installed Discord.js parity: %s", 
             fields: {},
             deferUpdate: vi.fn().mockResolvedValue(undefined)
         };
-        const pending = modal.awaitSubmit({ client } as never, { timeout: 1000, deferUpdate: true });
+        const pending = modal.awaitSubmit({ client, user: { id: "a" } } as never, { timeout: 1000, deferUpdate: true });
         client.emit(Events.InteractionCreate, submit as never);
         expect((await pending)?.interaction).toBe(submit);
         expect(submit.deferUpdate).toHaveBeenCalledOnce();
-        expect(await modal.awaitSubmit({ client } as never, { timeout: 20 })).toBeNull();
+        expect(await modal.awaitSubmit({ client, user: { id: "a" } } as never, { timeout: 20 })).toBeNull();
         expect(client.listenerCount(Events.InteractionCreate)).toBe(0);
     });
 
@@ -415,6 +415,22 @@ describe.each(["legacy", "routed"] as const)("installed Discord.js parity: %s", 
         await timeout;
         expect(client.listenerCount(Events.InteractionCreate)).toBe(0);
     });
+});
+
+it("ignores a routed modal submitted by another user when one is named", async () => {
+    const client = makeClient();
+    const submit = (userId: string) => ({
+        id: String(nextId++),
+        type: InteractionType.ModalSubmit,
+        customId: "modal",
+        user: { id: userId }
+    });
+    const pending = ROUTED_MODAL(client, "modal", 1000, "a");
+    const own = submit("a");
+    client.emit(Events.InteractionCreate, submit("outsider") as never);
+    client.emit(Events.InteractionCreate, own as never);
+    expect(await pending).toBe(own);
+    expect(client.listenerCount(Events.InteractionCreate)).toBe(0);
 });
 
 it("reduces unrelated fan-out from 1000 checks to zero and releases all router listeners", async () => {
@@ -469,7 +485,14 @@ describe("participant inference on a real Message", () => {
     });
 
     it("reads the interaction metadata's user", () => {
-        const message = parsed({ interaction_metadata: { id: "1", type: 2, user: user("invoker") } });
+        const message = parsed({
+            interaction_metadata: {
+                id: "1",
+                type: 2,
+                user: user("invoker"),
+                authorizing_integration_owners: { 1: "invoker" }
+            }
+        });
         expect(resolveParticipantIds(undefined, message)).toEqual(new Set(["invoker"]));
     });
 

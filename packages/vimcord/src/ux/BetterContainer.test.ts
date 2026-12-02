@@ -90,19 +90,18 @@ describe("BetterContainer text", () => {
 describe("BetterContainer sections", () => {
     const text = "Section";
     const accessory = (options: Parameters<BetterContainer["addSection"]>[0]) =>
-        (new BetterContainer().addSection({ text, ...options }).toJSON().components[0] as unknown as { accessory: object })
-            .accessory;
+        (new BetterContainer().addSection(options).toJSON().components[0] as unknown as { accessory: object }).accessory;
 
     it("takes a thumbnail as a URL or as data", () => {
         const url = "https://example.com/a.png";
         const expected = { type: ComponentType.Thumbnail, media: { url } };
-        expect(accessory({ thumbnail: url })).toMatchObject(expected);
-        expect(accessory({ thumbnail: { media: { url } } })).toMatchObject(expected);
+        expect(accessory({ text, thumbnail: url })).toMatchObject(expected);
+        expect(accessory({ text, thumbnail: { media: { url } } })).toMatchObject(expected);
     });
 
     it("keeps a builder's button style, and defaults data objects to Secondary", () => {
-        expect(accessory({ button: button("b") })).toMatchObject({ custom_id: "b", style: ButtonStyle.Primary });
-        expect(accessory({ button: { customId: "d", label: "D" } })).toMatchObject({
+        expect(accessory({ text, button: button("b") })).toMatchObject({ custom_id: "b", style: ButtonStyle.Primary });
+        expect(accessory({ text, button: { customId: "d", label: "D" } })).toMatchObject({
             custom_id: "d",
             style: ButtonStyle.Secondary
         });

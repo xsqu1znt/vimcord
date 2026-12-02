@@ -135,8 +135,13 @@ export function createRoutedMessageCollector(
     return getRouter(message.client).create({ ...options, message, interactionType: InteractionType.MessageComponent });
 }
 
-/** Waits for one modal custom ID with the same collection and timeout semantics as awaitModalSubmit. */
-export function awaitRoutedModal(client: Client, customId: string, time: number): Promise<ModalSubmitInteraction> {
+/** Waits for one modal custom ID, optionally from one user, with the same collection and timeout semantics as awaitModalSubmit. */
+export function awaitRoutedModal(
+    client: Client,
+    customId: string,
+    time: number,
+    userId?: string
+): Promise<ModalSubmitInteraction> {
     const CollectorError = DiscordjsError as unknown as new (code: DiscordjsErrorCodes, ...args: string[]) => Error;
     if (typeof time !== "number") throw new CollectorError(DiscordjsErrorCodes.InvalidType, "time", "number");
     const collector = getRouter(client).create(
@@ -144,7 +149,8 @@ export function awaitRoutedModal(client: Client, customId: string, time: number)
             interactionType: InteractionType.ModalSubmit,
             time,
             max: 1,
-            filter: i => i.type === InteractionType.ModalSubmit && i.customId === customId
+            filter: i =>
+                i.type === InteractionType.ModalSubmit && i.customId === customId && (!userId || i.user.id === userId)
         },
         customId
     );

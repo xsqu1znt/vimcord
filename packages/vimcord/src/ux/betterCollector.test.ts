@@ -286,6 +286,24 @@ describe("BetterCollector onResolve", () => {
         expect(message.edit).toHaveBeenCalledOnce();
         expect(message.edit).toHaveBeenCalledWith(expect.objectContaining({ content: "Done" }));
     });
+
+    it("waits for a running click handler before resolving, so max: 1 can't disable mid-handler", async () => {
+        const { message, collector } = createMessage();
+        let finish!: () => void;
+        const handler = vi.fn(() => new Promise<void>(resolve => (finish = resolve)));
+        const onResolve = vi.fn(() => "keep" as const);
+        new BetterCollector(message, { timeout: 1000, participants: "anyone", max: 1, onResolve }).on("btn", handler);
+
+        collector.emit("collect", createInteraction("a", "btn"));
+        collector.emit("end", new Collection(), "limit");
+        await settle();
+        expect(handler).toHaveBeenCalledOnce();
+        expect(onResolve).not.toHaveBeenCalled();
+
+        finish();
+        await settle();
+        expect(onResolve).toHaveBeenCalledOnce();
+    });
 });
 
 it("delivers an ephemeral collector's final payload through its sending interaction", async () => {

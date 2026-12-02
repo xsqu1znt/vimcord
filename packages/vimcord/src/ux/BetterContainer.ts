@@ -19,7 +19,6 @@ import type {
 } from "./dynaSend.js";
 
 import {
-    ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
     ComponentType,
@@ -51,7 +50,7 @@ export interface BetterContainerMediaItem {
 /** Section text and its required button or thumbnail accessory. */
 export type BetterContainerSectionOptions = {
     /** Text content or lines for the section body. */
-    text?: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[];
+    text: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[];
 } & (
     | {
           /** Button accessory as a builder or data object. */
@@ -119,6 +118,7 @@ export class BetterContainer {
 
     /** Adds a media gallery component. */
     addMedia(...media: BetterContainerMediaItem[]): this {
+        if (!media.length) return this;
         this.container.addMediaGalleryComponents(gallery => {
             for (const item of media) {
                 const urls = Array.isArray(item.url) ? item.url : [item.url];
@@ -139,7 +139,7 @@ export class BetterContainer {
         return this;
     }
 
-    /** Adds a section with optional text and a button or thumbnail accessory. */
+    /** Adds a section with text and a button or thumbnail accessory. */
     addSection(options: BetterContainerSectionOptions): this {
         this.container.addSectionComponents(section => {
             // --- Text ---
