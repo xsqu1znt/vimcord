@@ -1,42 +1,37 @@
 import type { ClientSession } from "mongoose";
+import type { MockInstance } from "vitest";
 import type { TransactionResult } from "./index.js";
 
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
-import { Vimcord } from "vimcord";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { closeStandalone, openStandalone } from "./connection.js";
 import { PLUGIN_NAME } from "./constants.js";
 import { abort, createMongoSchema, MongoosePlugin, transaction, TransactionAbort, useTransaction } from "./index.js";
 import { sessionContext } from "./sessionContext.js";
 
 const plugin = new MongoosePlugin();
-/** Attaches the test plugin without installing a Discord client. */
-function attach<B extends object>(builder: B): B {
-    return Object.assign(builder, { plugin, client: { logger: { plugin: { debug: () => {} } } } as unknown as Vimcord });
-}
-
-const Records = attach(
-    createMongoSchema("transactionRecords", {
-        key: { type: String, required: true },
-        count: { type: Number, default: 0 }
-    })
+const Records = createMongoSchema("transactionRecords", {
+    key: { type: String, required: true },
+    count: { type: Number, default: 0 }
+});
+const CachedRecords = createMongoSchema(
+    "cachedTransactionRecords",
+    { key: String, count: Number },
+    { cache: { key: "key", ttl: 60_000 } }
 );
-const CachedRecords = attach(
-    createMongoSchema("cachedTransactionRecords", { key: String, count: Number }, { cache: { key: "key", ttl: 60_000 } })
-);
-const OtherCachedRecords = attach(
-    createMongoSchema(
-        "otherCachedTransactionRecords",
-        { key: String, count: Number },
-        { cache: { key: "key", ttl: 60_000 } }
-    )
+const OtherCachedRecords = createMongoSchema(
+    "otherCachedTransactionRecords",
+    { key: String, count: Number },
+    { cache: { key: "key", ttl: 60_000 } }
 );
 let replSet: MongoMemoryReplSet;
-let logError: ReturnType<typeof vi.fn>;
+let logError: MockInstance<MongoosePlugin["logger"]["error"]>;
 
 beforeAll(async () => {
     replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await plugin.mongoose.connect(replSet.getUri(), { dbName: "transactionHelpers" });
+    openStandalone(plugin);
     await Records.create({ key: "init" });
 }, 120_000);
 
@@ -47,11 +42,7 @@ beforeEach(async () => {
         await builder.deleteAll({});
         await builder.create({ key: "counter", count: 1 });
     }
-    logError = vi.fn();
-    vi.spyOn(Vimcord, "getInstance").mockReturnValue({
-        plugins: { get: () => plugin },
-        logger: { plugin: { error: logError } }
-    } as unknown as Vimcord);
+    logError = vi.spyOn(plugin.logger, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -59,6 +50,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+    closeStandalone(plugin);
     await plugin.mongoose.disconnect();
     await replSet.stop();
 });
@@ -121,13 +113,17 @@ describe("transaction results", () => {
 });
 
 describe("transaction boundaries", () => {
-    it("reports a missing Vimcord client before starting a session", async () => {
-        vi.mocked(Vimcord.getInstance).mockReturnValue(undefined);
+    it("reports a missing connection before starting a session", async () => {
         const start = vi.spyOn(plugin.mongoose, "startSession");
-        await expect(useTransaction(async () => {})).rejects.toMatchObject({
-            name: "MongoosePluginError",
-            message: "Vimcord client does not exist"
-        });
+        closeStandalone(plugin);
+        try {
+            await expect(useTransaction(async () => {})).rejects.toMatchObject({
+                name: "MongoosePluginError",
+                message: expect.stringContaining("No MongoDB connection")
+            });
+        } finally {
+            openStandalone(plugin);
+        }
         expect(start).not.toHaveBeenCalled();
     });
 

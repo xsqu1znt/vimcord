@@ -36,6 +36,7 @@ import {
     StringSelectMenuOptionBuilder,
     TextInputStyle
 } from "discord.js";
+import { reportCaughtError } from "@/utils/workTracker.js";
 import { BetterCollector } from "./betterCollector.js";
 import { BetterContainer } from "./BetterContainer.js";
 import { BetterEmbed } from "./betterEmbed.js";
@@ -626,12 +627,18 @@ export class Paginator {
         }
     }
 
-    private async emit<K extends keyof PaginationEventMap>(event: K, ...args: PaginationEventMap[K]): Promise<void> {
+    /** Runs `event` listeners; `trigger` is the interaction behind the event, so a listener error still fails its work. */
+    private async emit<K extends keyof PaginationEventMap>(
+        event: K,
+        trigger: PaginatorResponseInteraction | undefined,
+        ...args: PaginationEventMap[K]
+    ): Promise<void> {
         for (const listener of [...this.listeners[event]]) {
             try {
                 await listener.fn(...args);
             } catch (error) {
                 console.error(`[Paginator] ${String(event)} listener error:`, error);
+                reportCaughtError(trigger, error);
             }
             if (listener.once) this.listeners[event].splice(this.listeners[event].indexOf(listener), 1);
         }
@@ -699,10 +706,11 @@ export class Paginator {
             if (!this.state.active) return;
             this.state.currentPage = page;
             this.state.index = destination;
-            await this.emit("paginate", { previous, destination: { ...destination }, action, page });
+            await this.emit("paginate", interaction, { previous, destination: { ...destination }, action, page });
         } catch (error) {
             await guard.settle();
             console.error("[Paginator] Navigation failed:", error);
+            reportCaughtError(interaction, error);
             if (placeholderShown && this.state.active) await this.editPage(previousPage).catch(() => {});
             if (interaction) await this.respond(interaction, uxConfig.paginator.messages.loadFailed);
         }
@@ -751,12 +759,13 @@ export class Paginator {
                 ? startDeferGuard(i)
                 : undefined;
         try {
-            await this.emit("collect", i, this.getCurrentPage(), { ...this.state.index });
+            await this.emit("collect", i, i, this.getCurrentPage(), { ...this.state.index });
             for (const listener of listeners) {
                 try {
                     await listener.fn(i);
                 } catch (error) {
                     console.error("[Paginator] Component listener error:", error);
+                    reportCaughtError(i, error);
                 }
             }
         } finally {
@@ -828,7 +837,7 @@ export class Paginator {
         const message = this.state.message;
         if (!message || !this.state.active) return;
         this.state.active = false;
-        await this.emit("preTimeout", message);
+        await this.emit("preTimeout", undefined, message);
         await this.navigationPromise?.catch(error => {
             console.error("[Paginator] Pending edit failed during timeout:", error);
         });
@@ -846,7 +855,7 @@ export class Paginator {
                     this.state.interaction
                 )) ?? latestMessage;
         }
-        await this.emit("postTimeout", this.state.message ?? message);
+        await this.emit("postTimeout", undefined, this.state.message ?? message);
     }
 
     /** Registers a listener for a paginator event (`paginate`, `collect`, `preTimeout`, `postTimeout`). */

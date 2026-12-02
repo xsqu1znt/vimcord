@@ -26,6 +26,8 @@ export interface LoggerOptions {
     prefix?: string | null;
     /** Enables diagnostic `debug()` output. @default false */
     verbose?: boolean;
+    /** Drops all output, including errors and loaders. @default false */
+    silent?: boolean;
     /** Overrides for the logger palette. @default DEFAULT_COLORS */
     colors?: Partial<ColorScheme>;
 }
@@ -126,6 +128,7 @@ export class Logger {
         this.options = {
             prefix: null,
             verbose: false,
+            silent: false,
             ...options,
             colors: { ...DEFAULT_COLORS, ...options.colors }
         };
@@ -266,6 +269,7 @@ export class Logger {
 
     /** Writes directly to a console stream while preserving active TTY loaders. */
     protected write(stream: "log" | "warn" | "error", ...data: unknown[]): void {
+        if (this.options.silent) return;
         Logger.clearLoaderLines();
         console[stream](...data);
         Logger.renderLoaders();
@@ -328,7 +332,7 @@ export class Logger {
     loader(message: string, options: LoaderOptions = {}): LoaderHandle {
         const id = this.nextLoaderId++;
         const loader: LoaderEntry = {
-            animated: process.stdout.isTTY === true,
+            animated: !this.options.silent && process.stdout.isTTY === true,
             cycle: options.cycle,
             cycleInterval: options.interval ?? DEFAULT_LOADER_CYCLE_INTERVAL_MS,
             lastCycleAt: Date.now(),
@@ -376,6 +380,12 @@ export class Logger {
     /** Enables or disables diagnostic logging. */
     setVerbose(verbose: boolean): this {
         this.options.verbose = verbose;
+        return this;
+    }
+
+    /** Enables or disables all output. */
+    setSilent(silent: boolean): this {
+        this.options.silent = silent;
         return this;
     }
 }

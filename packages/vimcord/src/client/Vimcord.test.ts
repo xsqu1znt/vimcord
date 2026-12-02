@@ -3,7 +3,7 @@ import type { CommandModuleHookContext, CommandModuleType } from "@/abstracts/co
 import type { VimcordClientOptions } from "./Vimcord.js";
 
 import EventEmitter from "node:events";
-import { Client } from "discord.js";
+import { Client, Status } from "discord.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testCommandPermissions } from "@/commands/commandPermissions.js";
 import { VimcordPlugin } from "@/plugins/Plugin.js";
@@ -40,6 +40,16 @@ class RecordingPlugin extends VimcordPlugin {
         this.uninstallCalls++;
         if (this.options.failUninstall) throw new Error(`${this.name} uninstall failed`);
     }
+}
+
+/** Stands in for the gateway: marks the client ready the way discord.js does once READY and the guilds arrive. */
+function mockGateway(onConnect?: () => void) {
+    return vi.spyOn(Client.prototype, "login").mockImplementation(async function (this: Client) {
+        onConnect?.();
+        this.ws.status = Status.Ready;
+        (this as unknown as EventEmitter).emit("clientReady", this);
+        return "token";
+    });
 }
 
 afterEach(async () => {
@@ -116,7 +126,7 @@ describe("Vimcord.login plugin cleanup", () => {
 });
 
 describe("Vimcord.login startup", () => {
-    it("runs plugins, the plugin step, modules, listeners, then the gateway, in that order", async () => {
+    it("runs plugins, the plugin step, modules, the gateway, the ready step, then listeners, in that order", async () => {
         const order: string[] = [];
         const installed: boolean[] = [];
         class Step extends RecordingPlugin {
@@ -127,6 +137,9 @@ describe("Vimcord.login startup", () => {
                 order.push(`step:${this.name}`);
                 installed.push(client!.plugins.isInstalled("a") && client!.plugins.isInstalled("b"));
             }
+            override onReady(): void {
+                order.push(`ready:${this.name}:${client!.isReady()}:${client!.listenerCount("messageCreate")}`);
+            }
         }
         const client = createClient({
             plugins: [new Step("a"), new Step("b")],
@@ -136,15 +149,53 @@ describe("Vimcord.login startup", () => {
         vi.spyOn(client.modules, "load").mockImplementation(async () => {
             order.push("modules");
         });
-        vi.spyOn(Client.prototype, "login").mockImplementation(async () => {
+        mockGateway(() => {
             order.push(`gateway:${client.listenerCount("interactionCreate")}:${client.listenerCount("messageCreate")}`);
-            return "token";
         });
 
         await client.login("token");
 
-        expect(order).toEqual(["install:a", "install:b", "step:a", "step:b", "modules", "gateway:1:1"]);
+        expect(order).toEqual([
+            "install:a",
+            "install:b",
+            "step:a",
+            "step:b",
+            "modules",
+            "gateway:0:0",
+            "ready:a:true:0",
+            "ready:b:true:0"
+        ]);
         expect(installed).toEqual([true, true]);
+        expect(client.listenerCount("interactionCreate")).toBe(1);
+        expect(client.listenerCount("messageCreate")).toBe(1);
+    });
+
+    it("disconnects and releases plugins and modules when a plugin's ready step fails, and can log in again", async () => {
+        let fail = true;
+        class Ready extends RecordingPlugin {
+            override onReady(): void {
+                if (fail) throw new Error("ready step failed");
+            }
+        }
+        const plugin = new Ready("ready");
+        const client = createClient({ plugins: [plugin], prefix: "!" });
+        const gateway = mockGateway();
+        const disconnect = vi.spyOn(Client.prototype, "destroy");
+
+        const error = (await client.login("token").catch(e => e)) as Error;
+
+        expect(error.message).toMatch(/ready step failed/);
+        expect(disconnect).toHaveBeenCalledOnce();
+        expect(plugin.uninstallCalls).toBe(1);
+        expect(client.plugins.isInstalled("ready")).toBe(false);
+        expect(client.listenerCount("messageCreate")).toBe(0);
+        expect(Vimcord.getInstance()).toBe(client);
+
+        fail = false;
+        await client.login("token");
+        expect(gateway).toHaveBeenCalledTimes(2);
+        expect(plugin.installCalls).toBe(2);
+        expect(client.listenerCount("messageCreate")).toBe(1);
     });
 
     it("rejects a missing token before running the plugin step", async () => {
@@ -174,7 +225,7 @@ describe("Vimcord.login startup", () => {
         const first = new RecordingPlugin("first");
         const failing = new Step("failing");
         const client = createClient({ plugins: [first, failing] });
-        const gateway = vi.spyOn(Client.prototype, "login").mockResolvedValue("token");
+        const gateway = mockGateway();
 
         const error = (await client.login("token").catch(e => e)) as Error;
 
@@ -193,7 +244,7 @@ describe("Vimcord.login startup", () => {
     it("refuses a second login without tearing down the running client", async () => {
         const plugin = new RecordingPlugin("service");
         const client = createClient({ plugins: [plugin] });
-        vi.spyOn(Client.prototype, "login").mockResolvedValue("token");
+        mockGateway();
         await client.login("token");
 
         await expect(client.login("token")).rejects.toThrow(/already called/);
@@ -204,7 +255,7 @@ describe("Vimcord.login startup", () => {
 
     it("removes the command listeners on destroy", async () => {
         const client = createClient({ prefix: "!" });
-        vi.spyOn(Client.prototype, "login").mockResolvedValue("token");
+        mockGateway();
         await client.login("token");
         expect(client.listenerCount("messageCreate")).toBe(1);
 

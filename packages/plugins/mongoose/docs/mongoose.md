@@ -12,9 +12,11 @@ const database = new MongoosePlugin({ connectOptions: { maxPoolSize: 10 } });
 | --- | --- | --- |
 | `uri` | MongoDB connection URI | `MONGO_URI_DEV` in dev mode, else `MONGO_URI` |
 | `connectOptions` | Passed to `mongoose.connect()` | Mongoose defaults, except `serverSelectionTimeoutMS: 10_000` |
+| `maxRetries` | Retries after a failed initial connection, with exponential backoff; `0` fails on the first error | `3` |
 
-- Initial connection retries 3 times with exponential backoff; failure aborts `login()`.
-- Disconnections and reconnections are logged, `/ping` reports MongoDB health, and `client.destroy()` disconnects cleanly.
+- A failed initial connection aborts `login()` once the retries run out.
+- If the plugin's connection is already open when it installs (from `withMongoose` or `createTestDatabase`), it reuses it and leaves it open on uninstall. Otherwise `client.destroy()` disconnects cleanly.
+- Disconnections and reconnections are logged, and `/ping` reports MongoDB health.
 - `database.mongoose` exposes the isolated Mongoose instance (with `runValidators: true` enabled by default); `database.client` exposes the owning client once installed.
 
 ## Schemas and indexes
@@ -38,7 +40,7 @@ type UserRecord = InferDoc<typeof Users>;
 
 - `createMongoSchema(collection, definition, options?)` returns a `MongoSchemaBuilder` while preserving literal field and option inference. Options are Mongoose's `SchemaOptions` (`versionKey` defaults to `false`) plus optional `cache`.
 - `schema` exposes the Mongoose `Schema` for middleware, virtuals, and plugins; `index(fields, options?)` delegates to `schema.index()` and returns `this`.
-- `model` compiles lazily on first access or query (after `MongoosePlugin` installs; throws if accessed earlier). Configure indexes and middleware before first access.
+- `model` compiles lazily on first access or query, on the active connection: the `withMongoose` or test database connection, otherwise the client's installed `MongoosePlugin`. It throws when there is neither. Each connection gets its own compiled model. Configure indexes and middleware before first access.
 - Background index build failures are logged with the collection name and do not abort boot; call `await Users.model.init()` when startup must fail on an index error.
 
 ## Reads and writes
@@ -109,7 +111,7 @@ Opt in via schema options: `{ cache: { key: "userId", ttl: 60_000 } }`.
 - **What is cached**: only full lean `fetch({ [key]: value })` hits with no extra options (`session: null` is allowed). Misses are never cached. `exists({ [key]: value })` returns `true` immediately on a warm hit. Concurrent matching reads share one query.
 - **Frozen entries**: cached plain objects and arrays are deep-frozen (Date, ObjectId, Decimal128, and Buffer stay unfrozen) and typed with readonly top-level fields. Copy before mutating (`{ ...user, points: user.points + 1 }`).
 - **Invalidation**: builder writes invalidate completed and in-flight reads. Updates/deletes pinned to a key (direct value or `$eq`, no collation, and key unchanged) and `create`/`insertMany` with readable key values invalidate only affected keys; broader writes, schema setters on the key path (`lowercase`, `trim`, custom `set`), `bulkWrite`/`bulkSave`, and `$out`/`$merge` pipelines clear the whole cache.
-- **Lifecycle**: raw `model` writes and `doc.save()` bypass builder invalidation. Destroying the `Vimcord` client clears all caches and detaches compiled models.
+- **Lifecycle**: raw `model` writes and `doc.save()` bypass builder invalidation. Uninstalling the plugin (on `client.destroy()`), leaving `withMongoose`, switching connections, and `db.reset()` all clear every cache.
 
 ## Transactions
 
@@ -151,12 +153,74 @@ database.defineMigration("2026-10-backfill-active", async ({ mongoose }) => {
         .collection("cards")
         .updateMany({ active: { $exists: false } }, { $set: { active: true } });
 });
+database.defineMigration(
+    "2026-11-bot-wallet",
+    async ({ client }) => {
+        await Users.upsert({ userId: client.user.id }, { $setOnInsert: { points: 0 } });
+    },
+    { timing: "afterLogin" }
+);
 
 const client = new Vimcord({ intents: [GatewayIntentBits.Guilds], plugins: [database] });
 await client.login();
 ```
 
-- Register migrations before `login()`. They run sequentially in registration order during `onPluginsInstalled` (after all plugins install and token validation succeeds, before modules load or the gateway connects), never on reconnect.
+- Register migrations before `login()`. They run sequentially in registration order, never on reconnect.
+    - `timing: "beforeLogin"` (the default) runs during `onPluginsInstalled`: after all plugins install and token validation succeeds, before modules load or the gateway connects.
+    - `timing: "afterLogin"` runs during `onReady`: once the client is ready, before command listeners attach. The callback's `client` is typed as ready, so `client.user` is set.
+- Registering a migration after its timing already ran this login throws. `destroy()` re-arms both timings for the next login.
 - Progress is tracked in `_migrations` by string `_id` (`claimedAt` on claim, `ranAt` on completion). Completed IDs are skipped across restarts and shards.
 - Concurrent runners wait on an active claim (polling every 1s for up to 5 minutes) instead of running in parallel. Failed callbacks release their unfinished claim and abort `login()`.
 - Write idempotent migrations: a killed process can leave an unfinished claim in `_migrations` without `ranAt`, which must be removed manually once the dead runner is confirmed stopped.
+
+## Scripts without a bot
+
+`withMongoose(options, fn)` connects for the length of `fn`, for CLI scripts and jobs that don't log in a bot. Schemas, `transaction()`, `useTransaction()`, and cache invalidation work inside `fn`. It always disconnects and clears schema caches afterwards, even when `fn` throws.
+
+```ts
+import { withMongoose } from "@vimcord/plugin-mongoose";
+
+const moved = await withMongoose({ maxRetries: 0 }, async () => {
+    const result = await Users.updateAll({ points: { $lt: 0 } }, { $set: { points: 0 } });
+    return result.modifiedCount;
+});
+```
+
+- `options` are the plugin options. `uri` falls back to `MONGO_URI`, or `MONGO_URI_DEV` in dev mode.
+- Only one connection can be active. `withMongoose` throws if another `withMongoose`, a test database, or a different `MongoosePlugin` on the live client is already active, so reads and writes never split across two connections.
+
+## Testing
+
+`@vimcord/plugin-mongoose/testing` exports `createTestDatabase()`. It needs `mongodb-memory-server-core` as a dev dependency (an optional peer dependency of this package), unless you pass `{ uri }` for a running replica set.
+
+```ts
+import { createTestDatabase, type TestDatabase } from "@vimcord/plugin-mongoose/testing";
+import { createTestBot } from "vimcord/testing";
+
+let db: TestDatabase;
+beforeAll(async () => {
+    db = await createTestDatabase();
+});
+beforeEach(() => db.reset());
+afterAll(() => db?.stop());
+
+test("a transfer moves points", async () => {
+    await Users.create([{ userId: "a", points: 5 }, { userId: "b" }]);
+    const result = await transfer("a", "b"); // uses transaction(); no bot needed
+    expect(result.success).toBe(true);
+});
+
+test("login runs migrations against seeded data", async () => {
+    // A registered migration sets `points: 0` on users missing it.
+    await Users.create({ userId: "legacy" });
+    const bot = await createTestBot({ plugins: [db.plugin] });
+    await bot.destroy();
+    expect(await Users.fetch({ userId: "legacy" })).toMatchObject({ points: 0 });
+});
+```
+
+- `createTestDatabase({ uri? })` starts a single-node in-memory replica set (so transactions work), connects with `maxRetries: 0`, and creates the collections and indexes of every schema imported so far.
+- `db.plugin` is a connected `MongoosePlugin`. Schemas and transactions use it with no bot. Pass it to `createTestBot` to share the connection and run its migrations on login; destroying the bot leaves the connection open.
+- `db.reset()` empties every collection, including `_migrations`, so the next login runs migrations again. It also clears schema caches and sets up schemas imported since the last call. Indexes stay. Never point `uri` at a database you want to keep.
+- `db.stop()` disconnects and stops the server it started.
+- A different `MongoosePlugin` can't log in while the test database is active: pass `db.plugin` instead.

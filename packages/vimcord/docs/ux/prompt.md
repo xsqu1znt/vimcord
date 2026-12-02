@@ -41,7 +41,7 @@ if (result.status === "custom" && result.customId === "draft:archive") await arc
 | `"timeout"` | Ended without a click (including manual/external collector stop) |
 
 - [Participant rules](collector.md#participants) apply: guild channels, message edits, and replies to bots require explicit `participants`.
-- Fast `onResolve` callbacks update the message in a single `interaction.update()`; slower async callbacks auto-defer before Discord's 3-second deadline and edit afterward. If the message was deleted, `onResolve` still runs and the edit is skipped.
+- Fast `onResolve` callbacks update the message in a single `interaction.update()`; slower async callbacks auto-defer before Discord's 3-second deadline and edit afterward. If the message was deleted or the client was destroyed, `onResolve` still runs and the edit is skipped.
 
 ## Global appearance
 

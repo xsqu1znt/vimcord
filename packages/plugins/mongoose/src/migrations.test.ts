@@ -1,6 +1,7 @@
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { Vimcord } from "vimcord";
+import { createTestBot } from "vimcord/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMongoSchema, MongoosePlugin } from "./index.js";
 
@@ -184,7 +185,7 @@ describe("run-once migrations", () => {
         expect(() => firstPlugin.defineMigration("late", async () => {})).toThrow(/before login/);
     });
 
-    it("runs migrations inside login before the gateway, with schema builders usable, and aborts login on failure", async () => {
+    it("runs migrations inside login with schema builders usable, and aborts login on failure", async () => {
         const Items = createMongoSchema("migration_items", { name: { type: String, required: true } });
         const order: string[] = [];
         const plugin = new MongoosePlugin({ uri: server.getUri(), connectOptions: { dbName: "login-migrations" } });
@@ -192,28 +193,31 @@ describe("run-once migrations", () => {
             await Items.create([{ name: "from-migration" }]);
             order.push(`migration:${await Items.count({ name: "from-migration" }).then(n => n > 0)}`);
         });
-        const gateway = vi.spyOn(Object.getPrototypeOf(Vimcord.prototype), "login").mockImplementation(async () => {
-            order.push("gateway");
-            return "token";
-        });
-        const client = new Vimcord({ intents: [], banner: false, plugins: [plugin] });
-        try {
-            await client.login("token");
-            expect(order).toEqual(["migration:true", "gateway"]);
+        const bot = await createTestBot({ plugins: [plugin] });
+        await bot.destroy();
+        expect(order).toEqual(["migration:true"]);
+        expect(plugin.mongoose.connection.readyState).toBe(0);
 
-            await client.destroy();
-            const failing = new MongoosePlugin({ uri: server.getUri(), connectOptions: { dbName: "login-migrations" } });
-            failing.defineMigration(`fails-${Date.now()}`, async () => {
-                throw new Error("backfill failed");
-            });
-            const second = new Vimcord({ intents: [], banner: false, plugins: [failing] });
-            gateway.mockClear();
-            await expect(second.login("token")).rejects.toThrow(/backfill failed/);
-            expect(gateway).not.toHaveBeenCalled();
-            expect(failing.mongoose.connection.readyState).toBe(0);
-            await second.destroy();
-        } finally {
-            await client.destroy().catch(() => {});
-        }
+        const failing = new MongoosePlugin({ uri: server.getUri(), connectOptions: { dbName: "login-migrations" } });
+        failing.defineMigration(`fails-${Date.now()}`, async () => {
+            throw new Error("backfill failed");
+        });
+        await expect(createTestBot({ plugins: [failing] })).rejects.toThrow(/backfill failed/);
+        expect(failing.mongoose.connection.readyState).toBe(0);
+    });
+
+    it("keeps beforeLogin and afterLogin registrations open until their own timing runs", async () => {
+        firstPlugin.defineMigration("early", async () => {});
+        await firstPlugin.onPluginsInstalled();
+        expect(() => firstPlugin.defineMigration("late-early", async () => {})).toThrow(/after beforeLogin migrations ran/);
+        const late = vi.fn(async () => {});
+        firstPlugin.defineMigration("late", late, { timing: "afterLogin" });
+        await firstPlugin.onReady();
+        expect(late).toHaveBeenCalledOnce();
+        expect(() => firstPlugin.defineMigration("too-late", async () => {}, { timing: "afterLogin" })).toThrow(
+            /after afterLogin migrations ran/
+        );
+        await firstPlugin.uninstall();
+        expect(() => firstPlugin.defineMigration("re-armed", async () => {})).not.toThrow();
     });
 });

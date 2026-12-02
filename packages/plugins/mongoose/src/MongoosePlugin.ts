@@ -3,10 +3,12 @@ import type { HealthProbeResult, VimcordPluginContext } from "vimcord";
 
 import { setTimeout as sleep } from "node:timers/promises";
 import mongoose from "mongoose";
-import { getPackageVersion, Vimcord, VimcordPlugin } from "vimcord";
-import { PLUGIN_NAME } from "./constants.js";
+import { getDevMode, getPackageVersion, Logger, Vimcord, VimcordPlugin } from "vimcord";
+import { getStandalone, twoConnectionsError } from "./connection.js";
+import { MIGRATIONS_COLLECTION, PLUGIN_NAME } from "./constants.js";
 import { isDuplicateKeyError } from "./isDuplicateKeyError.js";
 import { MongoosePluginError } from "./MongoosePluginError.js";
+import { resetBuilders } from "./registry.js";
 
 interface MigrationRecord {
     _id: string;
@@ -15,18 +17,43 @@ interface MigrationRecord {
     ranAt?: Date;
 }
 
+type PluginLogger = Vimcord["logger"]["plugin"];
+/** What an `afterLogin` migration receives: the plugin, installed on a ready client. */
+type ReadyMongoosePlugin = MongoosePlugin & { readonly client: Vimcord<true> };
+/** When a migration runs: before the gateway connects, or once the client is ready and `client.user` is set. */
+type MigrationTiming = "beforeLogin" | "afterLogin";
+
+interface Migration {
+    // A method, so an `afterLogin` migration typed for a ready client can be stored with the rest; it only runs once the client is ready.
+    run(ctx: MongoosePlugin): Promise<void>;
+    timing: MigrationTiming;
+}
+
 /** Connection URI and options for the plugin-owned Mongoose instance. */
 export interface MongooseOptions {
     /** MongoDB URI used by the plugin-owned connection. @default MONGO_URI_DEV in dev mode, otherwise MONGO_URI */
     uri?: string;
     /** Options passed to mongoose.connect(); `serverSelectionTimeoutMS` defaults to 10000. */
     connectOptions?: ConnectOptions;
+    /** Retries after a failed initial connection, with exponential backoff. `0` fails on the first error. @default 3 */
+    maxRetries?: number;
 }
 
 const PLUGIN_DESCRIPTION = "Provides an opinionated wrapper over Mongoose for interacting with MongoDB.";
 const PLUGIN_VERSION = getPackageVersion("@vimcord/plugin-mongoose", "packages/plugins/mongoose") ?? "unknown";
 // How a runner waits on a migration claim another runner holds, such as shards booting together.
 const MIGRATION_WAIT_OPTIONS = { pollInterval: 1_000, timeout: 5 * 60_000 } as const;
+
+/** Logs to the console outside a bot, where there is no client logger. Plugin output goes through `Logger` like the client's. */
+function createStandaloneLogger(): PluginLogger {
+    const logger = new Logger({ prefix: "Mongoose" });
+    return {
+        log: (_name, ...data) => logger.log(...data),
+        debug: (name, ...data) => logger.debug(`<${name}>`, ...data),
+        success: (name, ...data) => logger.success(`<${name}>`, ...data),
+        error: (name, message, error, ...data) => logger.error(`<${name}>: ${message}`, error, ...data)
+    };
+}
 
 /** Retries `fn` with exponential backoff and jitter until `attempts` retries are exhausted. */
 async function retryWithBackoff<T>(fn: () => Promise<T>, attempts: number): Promise<T> {
@@ -42,7 +69,7 @@ async function retryWithBackoff<T>(fn: () => Promise<T>, attempts: number): Prom
     }
 }
 
-/** Owns a Mongoose connection and runs registered startup migrations. */
+/** Owns a Mongoose connection and runs registered migrations during login. */
 export class MongoosePlugin extends VimcordPlugin {
     override name = PLUGIN_NAME;
     override description = PLUGIN_DESCRIPTION;
@@ -55,8 +82,13 @@ export class MongoosePlugin extends VimcordPlugin {
 
     private readonly uri: string | undefined;
     private readonly connectOptions: ConnectOptions | undefined;
-    private readonly migrations = new Map<string, (ctx: MongoosePlugin) => Promise<void>>();
-    private migrationsFinished = false;
+    private readonly maxRetries: number;
+    private readonly migrations = new Map<string, Migration>();
+    // Timings whose migrations already ran this login; uninstall clears it so the next login runs them again.
+    private readonly finishedTimings = new Set<MigrationTiming>();
+    // Whether install() opened the connection, so uninstall() leaves a connection someone else opened.
+    private ownsConnection = false;
+    private standaloneLogger: PluginLogger | undefined;
     private readonly onDisconnected = (): void => {
         this.client?.logger.plugin.log(this.name, "MongoDB disconnected");
     };
@@ -67,20 +99,37 @@ export class MongoosePlugin extends VimcordPlugin {
     constructor(config: MongooseOptions = {}) {
         super();
 
-        const { uri, connectOptions } = config;
+        const { uri, connectOptions, maxRetries = 3 } = config;
+        if (!Number.isInteger(maxRetries) || maxRetries < 0) {
+            throw new MongoosePluginError(`maxRetries must be a non-negative integer, got ${maxRetries}`);
+        }
         this.uri = uri;
         this.connectOptions = connectOptions;
+        this.maxRetries = maxRetries;
         this.mongoose = new mongoose.Mongoose();
         // Updates honour schema rules such as `min` and `enum`; turn off with `mongoose.set` before login or per call.
         this.mongoose.set("runValidators", true);
     }
 
-    /** Connects to MongoDB and registers the `mongodb` health probe. */
+    /** The client's plugin logger, or a console logger outside a bot. */
+    get logger(): PluginLogger {
+        if (this.client) return this.client.logger.plugin;
+        this.standaloneLogger ??= createStandaloneLogger();
+        return this.standaloneLogger;
+    }
+
+    /** Connects to MongoDB, or reuses a connection that is already open, and registers the `mongodb` health probe. */
     override async install({ client, health }: VimcordPluginContext): Promise<void> {
+        const standalone = getStandalone();
+        if (standalone && standalone !== this) throw twoConnectionsError();
+
         (this as { client: Vimcord | null }).client = client;
         this.mongoose.connection.on("disconnected", this.onDisconnected);
         this.mongoose.connection.on("reconnected", this.onReconnected);
-        await this.connect();
+        if (this.mongoose.connection.readyState !== 1) {
+            await this.connect();
+            this.ownsConnection = true;
+        }
         health.register({
             id: "mongodb",
             label: "MongoDB",
@@ -88,20 +137,24 @@ export class MongoosePlugin extends VimcordPlugin {
         });
     }
 
-    /** Disconnects from MongoDB and removes connection listeners. */
+    /** Removes connection listeners, re-arms migrations, and disconnects only if `install()` opened the connection. */
     override async uninstall(): Promise<void> {
         this.mongoose.connection.off("disconnected", this.onDisconnected);
         this.mongoose.connection.off("reconnected", this.onReconnected);
-        this.migrationsFinished = false;
-        await this.disconnect();
+        this.finishedTimings.clear();
+        (this as { client: Vimcord | null }).client = null;
+        resetBuilders();
+        if (!this.ownsConnection) return;
+        this.ownsConnection = false;
+        await this.mongoose.disconnect();
     }
 
-    private async connect(): Promise<void> {
-        if (!this.client) {
-            throw new MongoosePluginError("Cannot connect to MongoDB: Plugin has not been installed yet");
-        }
-
-        const devMode = this.client.devMode;
+    /**
+     * Opens the connection with the configured retries, without a client: the URI falls back to `MONGO_URI`, or `MONGO_URI_DEV` in dev mode.
+     * @internal Used by `withMongoose` and `createTestDatabase`.
+     */
+    async connect(): Promise<void> {
+        const devMode = this.client?.devMode ?? getDevMode();
         const connectionUri = this.uri ?? (devMode ? process.env.MONGO_URI_DEV : process.env.MONGO_URI);
         if (!connectionUri) {
             throw new MongoosePluginError(
@@ -109,16 +162,17 @@ export class MongoosePlugin extends VimcordPlugin {
             );
         }
 
-        this.client.logger.plugin.log(this.name, "Connecting to MongoDB...");
+        // Progress only prints in a bot; outside one, a failure surfaces as the thrown error.
+        this.client?.logger.plugin.log(this.name, "Connecting to MongoDB...");
 
-        const MAX_RETRIES = 3;
         // Mongoose's 30s default takes about two minutes over four attempts to fail boot on a wrong host.
         const connectOptions = { serverSelectionTimeoutMS: 10_000, ...this.connectOptions };
         try {
-            await retryWithBackoff(() => this.mongoose.connect(connectionUri, connectOptions), MAX_RETRIES);
-            this.client.logger.plugin.success(this.name, "Connected to MongoDB");
+            await retryWithBackoff(() => this.mongoose.connect(connectionUri, connectOptions), this.maxRetries);
+            this.client?.logger.plugin.success(this.name, "Connected to MongoDB");
         } catch (err) {
-            this.client.logger.plugin.error(this.name, `Failed to connect after ${MAX_RETRIES} retries`, err as Error);
+            const retried = this.maxRetries ? ` after ${this.maxRetries} retries` : "";
+            this.client?.logger.plugin.error(this.name, `Failed to connect${retried}`, err as Error);
             throw new MongoosePluginError("MongoDB initial connection failed", { cause: err });
         }
     }
@@ -144,18 +198,29 @@ export class MongoosePlugin extends VimcordPlugin {
         }
     }
 
-    private async disconnect(): Promise<void> {
-        await this.mongoose.disconnect();
-    }
-
-    /** Registers a startup migration by unique ID. Must be called before `login()`. */
-    defineMigration(id: string, run: (ctx: MongoosePlugin) => Promise<void>): void {
-        if (this.migrationsFinished) {
-            throw new MongoosePluginError(`Migration '${id}' was registered after migrations ran; register it before login`);
+    /**
+     * Registers a run-once migration by unique ID. Register it before `login()`.
+     * `beforeLogin` (the default) runs before the gateway connects; `afterLogin` runs once the client is ready, with `client.user` set.
+     * @param id Unique ID recorded in the `_migrations` collection once the migration completes.
+     * @param run The migration. It receives this plugin.
+     * @param options `timing` picks when it runs.
+     */
+    defineMigration(id: string, run: (ctx: MongoosePlugin) => Promise<void>, options?: { timing?: "beforeLogin" }): void;
+    defineMigration(id: string, run: (ctx: ReadyMongoosePlugin) => Promise<void>, options: { timing: "afterLogin" }): void;
+    defineMigration(
+        id: string,
+        run: ((ctx: MongoosePlugin) => Promise<void>) | ((ctx: ReadyMongoosePlugin) => Promise<void>),
+        options: { timing?: MigrationTiming } = {}
+    ): void {
+        const timing = options.timing ?? "beforeLogin";
+        if (this.finishedTimings.has(timing)) {
+            throw new MongoosePluginError(
+                `Migration '${id}' was registered after ${timing} migrations ran; register it before login`
+            );
         }
         if (!id.trim()) throw new MongoosePluginError("Migration id cannot be empty");
         if (this.migrations.has(id)) throw new MongoosePluginError(`Migration '${id}' is already registered`);
-        this.migrations.set(id, run);
+        this.migrations.set(id, { run, timing });
     }
 
     /** Claims `id`, or waits for the runner holding it: false once it completes, a new claim attempt if it releases a failed claim. */
@@ -169,7 +234,7 @@ export class MongoosePlugin extends VimcordPlugin {
                 if (!isDuplicateKeyError(error)) throw error;
             }
 
-            this.client?.logger.plugin.log(this.name, `Waiting for another runner to finish migration '${id}'`);
+            this.logger.log(this.name, `Waiting for another runner to finish migration '${id}'`);
             for (;;) {
                 // The primary, so a lagging secondary can't report a live claim as released.
                 const record = await records.findOne({ _id: id }, { readPreference: "primary" });
@@ -189,7 +254,7 @@ export class MongoosePlugin extends VimcordPlugin {
     private async runMigration(
         records: mongoose.mongo.Collection<MigrationRecord>,
         id: string,
-        run: (ctx: MongoosePlugin) => Promise<void>
+        run: Migration["run"]
     ): Promise<void> {
         if (!(await this.claimMigration(records, id))) return;
         try {
@@ -208,10 +273,11 @@ export class MongoosePlugin extends VimcordPlugin {
         }
     }
 
-    /** Runs pending migrations in order during `login()`, aborting on failure. */
-    override async onPluginsInstalled(): Promise<void> {
-        if (!this.migrations.size) {
-            this.migrationsFinished = true;
+    /** Runs the pending migrations for `timing` in registration order, aborting on the first failure. */
+    private async runMigrations(timing: MigrationTiming): Promise<void> {
+        const pending = [...this.migrations].filter(([, migration]) => migration.timing === timing);
+        if (!pending.length) {
+            this.finishedTimings.add(timing);
             return;
         }
 
@@ -219,27 +285,37 @@ export class MongoosePlugin extends VimcordPlugin {
         if (this.mongoose.connection.readyState !== 1 || !db) {
             throw new MongoosePluginError("Cannot run migrations: MongoDB is not connected");
         }
-        const records = db.collection<MigrationRecord>("_migrations");
+        const records = db.collection<MigrationRecord>(MIGRATIONS_COLLECTION);
         const completed = new Set(
             (
                 await records
                     .find(
-                        { _id: { $in: [...this.migrations.keys()] }, ranAt: { $exists: true } },
+                        { _id: { $in: pending.map(([id]) => id) }, ranAt: { $exists: true } },
                         { projection: { _id: 1 }, readPreference: "primary" }
                     )
                     .toArray()
             ).map(record => record._id)
         );
 
-        for (const [id, run] of this.migrations) {
+        for (const [id, { run }] of pending) {
             if (completed.has(id)) continue;
             try {
                 await this.runMigration(records, id, run);
             } catch (error) {
-                this.client?.logger.plugin.error(this.name, `Migration '${id}' failed`, error);
+                this.logger.error(this.name, `Migration '${id}' failed`, error);
                 throw error;
             }
         }
-        this.migrationsFinished = true;
+        this.finishedTimings.add(timing);
+    }
+
+    /** Runs pending `beforeLogin` migrations during `login()`, before the gateway connects. */
+    override async onPluginsInstalled(): Promise<void> {
+        await this.runMigrations("beforeLogin");
+    }
+
+    /** Runs pending `afterLogin` migrations once the client is ready, before commands are routed. */
+    override async onReady(): Promise<void> {
+        await this.runMigrations("afterLogin");
     }
 }

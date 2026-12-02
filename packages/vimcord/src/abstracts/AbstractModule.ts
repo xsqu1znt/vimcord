@@ -1,6 +1,7 @@
 import type { Vimcord } from "@/client/Vimcord.js";
 
 import { createHumanId } from "@/utils/str.js";
+import { isTrackingWork, reportWork } from "@/utils/workTracker.js";
 
 /** Whether a module check passed, with a reason when it did not. */
 export type ModuleTestResult<Passed extends boolean = boolean> = Passed extends true
@@ -309,11 +310,34 @@ export abstract class AbstractModule<
         return this.invoke(args, result => result);
     }
 
+    /** Runs the module and maps its result with `complete`, reporting the run to `vimcord/testing` when it is listening. */
+    protected invoke<Result>(args: Args, complete: (result: ModuleRunResult) => Result, measure = false): Promise<Result> {
+        if (!isTrackingWork()) return this.runInvocation(args, complete, measure);
+
+        let error: Error | undefined;
+        const run = this.runInvocation(
+            args,
+            result => {
+                error = result.error;
+                return complete(result);
+            },
+            measure
+        );
+        reportWork(
+            args[0],
+            run.then(
+                () => ({ error }),
+                (thrown: unknown) => ({ error: thrown instanceof Error ? thrown : new Error(String(thrown)) })
+            )
+        );
+        return run;
+    }
+
     /** Completes a module invocation in the same async frame as its handler. */
-    protected async invoke<Result>(
+    private async runInvocation<Result>(
         args: Args,
         complete: (result: ModuleRunResult) => Result,
-        measure = false
+        measure: boolean
     ): Promise<Result> {
         let executionTiming: ModuleExecutionTiming | undefined;
         let executed = false;

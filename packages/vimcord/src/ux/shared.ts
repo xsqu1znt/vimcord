@@ -113,9 +113,17 @@ export type ResolveResult = ResolveAction | ResolvePayload;
 /** A fixed cleanup action or an awaited callback returning the final message payload. */
 export type OnResolve<Context> = ResolveAction | ((context: Context) => ResolveResult | Promise<ResolveResult>);
 
-const MESSAGE_GONE_REASONS = new Set(["messageDelete", "messageDeleteBulk", "channelDelete", "threadDelete", "guildDelete"]);
+// `clientDestroy` counts too: the client that would make the edit is going away.
+const MESSAGE_GONE_REASONS = new Set([
+    "messageDelete",
+    "messageDeleteBulk",
+    "channelDelete",
+    "threadDelete",
+    "guildDelete",
+    "clientDestroy"
+]);
 
-/** Whether a collector ended because its message no longer exists, so there's nothing left to edit. */
+/** Whether a collector ended because its message no longer exists or its client is being destroyed, so there's nothing left to edit. */
 export function isMessageGone(reason: string): boolean {
     return MESSAGE_GONE_REASONS.has(reason);
 }

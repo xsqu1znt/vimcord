@@ -28,6 +28,11 @@ export abstract class VimcordPlugin {
     abstract install(context: VimcordPluginContext): Promise<void> | void;
     /** Runs during `login()` after every plugin is installed, before modules load and the gateway connects. */
     onPluginsInstalled?(context: VimcordPluginContext): Promise<void> | void;
+    /**
+     * Runs during `login()` once the client is ready (`client.user` is set), before commands start routing.
+     * A failure aborts the login and disconnects the client.
+     */
+    onReady?(context: VimcordPluginContext): Promise<void> | void;
     /** Releases plugin resources on destroy or failed login. */
     uninstall?(): Promise<void> | void;
 }

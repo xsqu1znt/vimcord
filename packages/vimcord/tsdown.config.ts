@@ -1,7 +1,8 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-    entry: ["src/index.ts"],
+    // One build, so `testing` shares chunks with `index` and the internal seams it drives exist once.
+    entry: { index: "src/index.ts", testing: "src/testing/index.ts" },
     format: ["esm"],
     target: "node20",
     outDir: "dist",
