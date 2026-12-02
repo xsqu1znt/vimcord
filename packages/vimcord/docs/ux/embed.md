@@ -1,6 +1,6 @@
 # Embeds
 
-`BetterEmbed` stores ordinary text, conditional description lines, and Discord embed fields. `toJSON()` resolves colors and timestamps; `.send()`, `.followUp()`, and `.edit()` use [dynaSend](dyna-send.md).
+`BetterEmbed` builds Discord embeds with conditional description lines, random color pools, and [dynaSend](dyna-send.md) helpers.
 
 ```ts
 import { BetterEmbed } from "vimcord";
@@ -12,29 +12,33 @@ const embed = new BetterEmbed({
     color: ["Blue", "Purple"],
     timestamp: true
 });
+
 await embed.send(interaction, { withResponse: true });
 ```
 
-| Data field | Meaning | Default |
+| Field | Value | Default |
 | --- | --- | --- |
-| `author` | Text or `{ text, icon?, hyperlink? }` | `null` |
-| `title` | Text or `{ text, hyperlink? }` | `null` |
-| `description` | Text or array of strings and falsey conditional values | `null` |
-| `thumbnailUrl` | Thumbnail URL | `null` |
-| `imageUrl` | Main image URL | `null` |
-| `footer` | Text or `{ text, icon? }` | `null` |
-| `fields` | Discord.js embed fields; null/undefined entries ignored | `[]` |
-| `color` | Color, random pool, or null for no color | Global environment embed color |
-| `timestamp` | Date, numeric timestamp, true for current time, or null | `null` |
+| `author` | `string`, `{ text, icon?, hyperlink? }`, or `null` | `null` |
+| `title` | `string`, `{ text, hyperlink? }`, or `null` | `null` |
+| `description` | `string`, `(string \| false \| 0 \| 0n \| null \| undefined)[]`, or `null` | `null` |
+| `thumbnailUrl` / `imageUrl` | Image URL or `null` | `null` |
+| `footer` | `string`, `{ text, icon? }`, or `null` | `null` |
+| `fields` | `(APIEmbedField \| null \| undefined)[]` (nullish entries skipped) | `[]` |
+| `color` | `ColorResolvable`, random pool array, or `null` | `ux.embedColor` / `embedColorDev` |
+| `timestamp` | `Date`, ms number, `true` (serialization time), or `null` | `null` |
 
-String description lines join with newlines. False, zero, null, and undefined are skipped; empty strings preserve blank lines. Text is literal. Pass real icon URLs and construct dynamic text with JavaScript.
-
-Setters mirror data fields: `setAuthor`, `setTitle`, `setDescription`, `setThumbnail`, `setImage`, `setFooter`, `setColor`, and `setTimestamp`. `addFields(...fields)`, `setFields(...fields)`, and `spliceFields(index, deleteCount, ...fields)` edit fields (null/undefined entries are ignored). More than 25 fields throws during serialization. A random color pool and timestamp true resolve once per serialization. `clone(overrides?)` produces an independent embed; `send(target, options?, overrides?)` can override a clone for one send.
+- Description arrays join strings with `\n`; falsey values are omitted while `""` keeps a blank line. All text is literal (no token substitution).
+- Chainable setters mirror every field (`setAuthor`, `setTitle`, `setDescription`, `setThumbnail`, `setImage`, `setFooter`, `setColor`, `setTimestamp`), plus `addFields(...fields)`, `setFields(...fields)`, and `spliceFields(index, deleteCount, ...fields)`. Exceeding 25 fields throws in `toJSON()`.
+- Color pools and `timestamp: true` resolve once per `toJSON()` call.
+- `clone(overrides?)` copies the embed; `send(target, options?, overrides?)` clones with one-off overrides before sending. `.send()`, `.followUp()`, and `.edit()` follow [dynaSend](dyna-send.md) return rules.
 
 ## Global colors
 
 ```ts
-const client = new Vimcord({ intents, ux: { embedColor: "Blue", embedColorDev: "Orange", defaultIdle: 60_000 } });
+const client = new Vimcord({
+    intents,
+    ux: { embedColor: "Blue", embedColorDev: "Orange", defaultIdle: 60_000 }
+});
 ```
 
-Both colors default to null. Development color falls back to the production color when null. The client's dev mode updates the shared UX dev-mode flag. The client's `ux` option sets every UX default at construction. It merges nested object overrides; arrays and builders are replaced. Default command replies live under `command`; see [Default replies](../commands.md#default-replies).
+Both colors default to `null`; `embedColorDev` falls back to `embedColor` when `null`. The client's `ux` option deep-merges plain objects over built-in defaults (arrays and builders are replaced whole) and tracks `client.devMode`. Default command replies live under `ux.command` (see [Default replies](../commands.md#default-replies)).

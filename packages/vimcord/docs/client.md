@@ -1,6 +1,6 @@
 # Client
 
-Create one `Vimcord` per process. Pass Discord.js `ClientOptions` and Vimcord settings in the same object. `Vimcord.getInstance()` returns the current client; `destroy()` releases it.
+`Vimcord` extends Discord.js `Client` as a one-per-process singleton. Pass Discord.js `ClientOptions` and Vimcord options flat in the same object. `Vimcord.getInstance()` returns the live client; `destroy()` unloads everything, resets UX defaults, and releases the singleton.
 
 ```ts
 import { ActivityType, GatewayIntentBits } from "discord.js";
@@ -12,10 +12,14 @@ const client = new Vimcord({
     name: "Example Bot",
     plugins: [new DotEnvPlugin()],
     prefix: "!",
-    modules: "./",
+    modules: "./src",
     ux: { embedColor: "Blue", command: { error: null } }
 });
-await client.status.set({ activity: { type: ActivityType.Watching, name: c => `${c.guilds.cache.size} servers` }, interval: 60_000 });
+
+await client.status.set({
+    interval: 60_000,
+    activity: { type: ActivityType.Watching, name: c => `${c.guilds.cache.size} servers` }
+});
 await client.login();
 ```
 
@@ -23,70 +27,80 @@ await client.login();
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| Discord.js options | Intents, partials, caches, and other `ClientOptions` | Discord.js defaults; `intents` required |
-| `name` | Name in logs and banner | `"Discord Bot"` |
-| `version` | Application version | Working directory's package version, otherwise `"1.0.0"` |
-| `devMode` | Development token, environment rules, and UX colors | Process `--dev` flag |
-| `verbose` | Diagnostic logs | `false` |
-| `commandLogging` | Fixed delivery, preparation, and execution timings | `true` |
-| `cli` | Allow this client to attach to an initialized CLI | `true` |
-| `banner` | Print the startup ASCII banner | `true` |
+| Discord.js options | Intents, partials, caches, and other `ClientOptions` | Discord.js defaults (`intents` required) |
+| `name` | Bot name in logs and startup banner | `"Discord Bot"` |
+| `version` | Bot version in logs | Working directory `package.json` version, or `"1.0.0"` |
+| `devMode` | Uses dev tokens, environment rules, and `embedColorDev` | Process `--dev` flag |
+| `verbose` | Enables `debug()` logs | `false` |
+| `commandLogging` | Logs delivery, prep, and exec timings per command | `true` |
+| `cli` | Attach to the process CLI when initialized | `true` |
+| `banner` | Print startup ASCII banner during `login()` | `true` |
 | `plugins` | Plugins installed in dependency order | `[]` |
-| `modules` | A directory searched for every conventional suffix, or per-type entries | No directory imports |
-| `prefix` | String, strings, or sync/async `(message) => string \| string[] \| null` | No prefix commands |
-| `allowMention` | Accept a bot mention as a prefix | `false` |
-| `syncCommands` | Sync application commands after readiness | `true` |
-| `hooks` | Command hooks: top-level ones for every command, plus `prefix`, `slash`, and `context` | None |
-| `ux` | UX defaults for embeds, collectors, paginators, prompts, modals, and command replies; see [Embeds](ux/embed.md#global-colors) | Built-in defaults |
-| `staff` | Staff IDs and staff guild | No staff |
+| `modules` | Root directory string or per-type directory map | None |
+| `prefix` | `string`, `string[]`, or sync/async `(message) => string \| string[] \| null` | None |
+| `allowMention` | Treat a bot mention as a prefix | `false` |
+| `syncCommands` | Sync global and guild app commands on ready | `true` |
+| `hooks` | Global command hooks (`before`, `onBlocked`, `onError`, plus `prefix`/`slash`/`context`) | None |
+| `ux` | Deep-merged UX defaults (see [Embeds](ux/embed.md#global-colors)) | Built-in defaults |
+| `staff` | Staff user IDs, role IDs, and staff guild | Empty |
 
-`login(token?)` installs plugins, reads the token, runs `onPluginsInstalled`, loads modules, installs command listeners, then connects. It reads `TOKEN_DEV` in dev mode and `TOKEN` otherwise. Failed login unloads acquired resources so it can be retried. Missing dependencies or dependency cycles fail at construction. Plugin startup and module import failures abort login; a command sync failure after readiness is logged without stopping the bot.
+- `login(token?)` installs plugins, resolves `token` (`TOKEN_DEV` in dev mode, else `TOKEN`), runs `onPluginsInstalled`, loads `modules`, attaches command listeners, and connects.
+- Missing or cyclic plugin dependencies throw in the constructor. Failed plugin or module startup unloads acquired resources and aborts `login()` so it can be retried.
+- Settings live flat on the instance (`client.name`, `client.devMode`, `client.verbose`, `client.staff`, `client.hooks`, etc.). Updating `client.devMode` syncs UX colors; updating `client.verbose` updates `client.logger`.
+- `await client.awaitReady(timeout = 60_000)` resolves to `true` once ready or `false` on timeout.
+- `client.fetchGuild(idOrOptions)` and `client.fetchUser(user)` check cache before hitting Discord, returning `null` on miss/error.
 
 ## Command sync
 
-With `syncCommands`, readiness syncs global commands, then guild commands in the guilds that modules name in `registration.guilds`; it never walks every cached guild. Each sync creates missing commands, patches changed ones, and deletes remote commands in that scope with no loaded module, matched by name and type. A failed scope or guild is logged and the rest continue.
+When `syncCommands` is `true`, readiness syncs global commands and then guild commands for guilds named in modules' `registration.guilds` (never every cached guild).
 
-`/register global` and `/register guild <guilds...|all>` sync the same way. Guild targets get every matching command except those registered to other guilds. With `--names`, `--category`, or `--tag`, the push only creates and patches; nothing outside the filter is deleted. `/unregister` clears a whole scope.
-
-`awaitReady(timeout = 60_000)` resolves to a boolean. Client settings are flat on the instance: `name`, `version`, `devMode`, `verbose`, `commandLogging`, `cli`, `banner`, `staff`, and `hooks`. Changing `devMode` also updates UX colors; changing `verbose` updates the client logger. Reapply status to select another environment profile.
-
-`ux` is merged over the built-in UX defaults at construction; its dev-mode flag follows `devMode`. `destroy()` restores the built-in UX defaults, so the next client starts from its own `ux`.
+- Unfiltered syncs (startup sync, `push()`, `pushByGuild()`, `/register` without filters) create missing commands, patch changed ones, and delete stale remote commands in that scope.
+- Filtered pushes (`--names`, `--category`, `--tag`, or `CommandFilter`) only create and patch; they never delete.
+- A failed scope or guild is logged without stopping the bot or other scopes.
+- `/unregister` clears an entire scope.
 
 ## Module directories
 
-`modules: "./src"` loads every conventional suffix under that directory: `.slash` slash commands, `.prefix` prefix commands, `.mctx` message context commands, `.uctx` user context commands, and `.event` events. A type with no files is fine there; a missing directory still fails login.
+Pass a directory string (`modules: "./src"`) to scan recursively for conventional suffixes: `.slash`, `.prefix`, `.mctx`, `.uctx`, and `.event`. Missing types are fine in string mode; a missing root directory aborts `login()`.
 
-For other layouts or suffixes, pass an object. Entries are `slashCommands`, `prefixCommands`, `messageContextCommands`, `userContextCommands`, and `events`. Each takes `dir: string | string[]` and a required `suffix: string | string[] | null`. Directories are relative to the entry file and searched recursively for `.ts` and `.js`, excluding `.d.ts`.
+For custom layouts, pass an object with `slashCommands`, `prefixCommands`, `messageContextCommands`, `userContextCommands`, and `events`. Each entry requires:
 
-Use `.slash`, `.prefix`, `.mctx`, `.uctx`, and `.event` as conventional suffixes. Unmatched files are ignored. With `suffix: null`, every eligible file must default-export the configured module type. In the object form, a missing directory, no matches, import failure, wrong default export, or duplicate module ID fails login with the source named.
+- `dir: string | string[]` (relative to the entry file, scanned recursively for `.ts`/`.js`, excluding `.d.ts`)
+- `suffix: string | string[] | null`: files not matching a suffix are skipped silently (useful for helper files). `null` imports every `.ts`/`.js` file, and every file must default-export that entry's module class.
+
+In object mode, a missing directory, zero matches, import error, wrong default export, or duplicate module ID aborts `login()`.
 
 ## Staff
 
 ```ts
 import type { StaffOptions } from "vimcord";
 
-const staff: StaffOptions = { users: [OWNER_ID, STAFF_ID], roles: [STAFF_ROLE_ID], guildId: STAFF_GUILD_ID };
+const staff: StaffOptions = {
+    users: [OWNER_ID, STAFF_ID],
+    roles: [STAFF_ROLE_ID],
+    guildId: STAFF_GUILD_ID
+};
 ```
 
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `users` | User IDs granted staff access | `[]` |
-| `roles` | Role IDs checked in `guildId`; requires `guildId` | `[]` |
-| `guildId` | Guild for staff roles and command access role fallbacks | `null` after resolution |
+| `roles` | Role IDs checked in `guildId` (requires `guildId`) | `[]` |
+| `guildId` | Guild used for staff roles and `access.roles` fallbacks | `null` |
 
-`client.isBotStaff(userId)` checks users, then configured staff roles. `client.getStaffGuildRoleIds(userId)` reads roles through Discord.js's staff-guild member cache and shares concurrent fetches for the same user. Staff access is a command grant through `access: { staff: true }`; it does not bypass other hard restrictions.
+`client.isBotStaff(userId)` checks `staff.users`, then `staff.roles` via `client.getStaffGuildRoleIds(userId)` (which uses Discord.js member cache and deduplicates concurrent fetches). Staff is granted per command via `access: { staff: true }` and does not bypass hard restrictions.
 
 ## Status
 
-Call `client.status.set(profile)` with one profile, or `{ production, development }`. An omitted current environment clears the presence. `start()`, `pause()`, and `clear()` control rotation.
+Call `client.status.set(config)` with a single profile or `{ production?, development? }` (at least one required). Omitting the active environment clears presence. Control rotation with `start()`, `pause()`, and `clear()`.
 
 | Profile option | Meaning | Default |
 | --- | --- | --- |
-| `activity` | One activity or an array | Required |
-| `interval` | Rotation or dynamic-name refresh interval in milliseconds | Apply once |
-| `randomize` | Pick another activity at random | `false` |
+| `activity` | One activity or an array of activities | Required |
+| `interval` | Rotation or dynamic-name refresh interval in ms | Apply once |
+| `randomize` | Pick a different activity at random on each tick | `false` |
 
-Activity options are Discord.js activity fields, including `type`, `url`, and `shardId`. `name` accepts a string or sync/async function receiving a ready client; `status` defaults to `"online"`. A single fixed-name activity does not rotate. Name resolution errors are logged and leave the previous presence visible.
+Each activity accepts Discord.js `ActivityOptions` plus `status` (default `"online"`), with `name` as a string or `(client: Vimcord<true>) => string | Promise<string>`. A single static-name activity never rotates. Errors from `name()` are logged and keep the previous presence.
 
 ```ts
 import { ActivityType } from "discord.js";
@@ -94,7 +108,7 @@ import { ActivityType } from "discord.js";
 await client.status.set({
     production: {
         interval: 60_000,
-        activity: [{ type: ActivityType.Watching, name: c => `${c.guilds.cache.size} servers` }]
+        activity: { type: ActivityType.Watching, name: c => `${c.guilds.cache.size} servers` }
     },
     development: { activity: { name: "Development" } }
 });
@@ -102,32 +116,26 @@ await client.status.set({
 
 ## Logging
 
-`client.logger` provides `log`, `info`, `success`, `warn`, `error`, and diagnostic `debug`. Use `setVerbose(boolean)` to change diagnostics. Command usage lines contain delivery, preparation, and handler execution timings, and only appear when the handler was reached. A failed deferral has no usage line.
+`client.logger` exposes `log`, `info`, `success`, `warn`, `error`, and `debug` (toggled via `setVerbose(boolean)`). Command usage lines only log when the handler actually ran (not on blocks or failed deferrals).
 
 ```ts
 import { Logger } from "vimcord";
 
 const logger = new Logger({ prefix: "Import", verbose: true });
 const loader = logger.loader("Importing records");
-loader.update("Importing the next batch");
+loader.update("Importing next batch");
 loader.succeed("Import complete");
 ```
 
-| Logger option | Default |
-| --- | --- |
-| `prefix` | `null` |
-| `verbose` | `false` |
-| `colors` | `DEFAULT_COLORS`, merged with overrides |
-
-A loader accepts `{ cycle: () => string, interval: 3000 }` for changing messages. Handles support `update`, `stop`, `succeed`, and `fail`; completion is idempotent. Animation runs only on TTY stdout. Redirected output gets ordinary start and completion lines.
+`Logger` options: `{ prefix?: string | null, verbose?: boolean, colors?: Partial<ColorScheme> }` (defaults: `null`, `false`, `DEFAULT_COLORS`). `loader(message, { cycle?, interval? })` animates only on TTY stdout and returns `{ update, stop, succeed, fail }` (idempotent completion).
 
 ## CLI
 
-Call `setupCLI()` once to start slash-prefixed stdin commands. It attaches the current or next eligible client. `/help` lists commands; `/help command` shows usage. Built-ins are `/help`, `/version`, `/plugins`, `/modules`, `/ping`, `/stats`, `/guildinfo`, `/userinfo`, `/register`, `/unregister`, `/clear`, and `/exit`. `/exit --confirm` destroys the client and stops the CLI. This is local process input, so hosting dashboards can send one command per line.
+Call `setupCLI()` once to listen for slash-prefixed stdin commands (works on promptless hosting consoles). Built-in commands: `/help`, `/version`, `/plugins`, `/modules`, `/ping`, `/stats`, `/guildinfo`, `/userinfo`, `/register`, `/unregister`, `/clear`, `/exit` (`/exit --confirm` destroys the client and stops the CLI).
 
 ```ts
-import { getCLI, hasCLIFlag, setupCLI } from "vimcord";
 import type { CLICommand } from "vimcord";
+import { getCLI, hasCLIFlag, setupCLI } from "vimcord";
 
 setupCLI().addCommand({
     name: "reload-config",
@@ -140,26 +148,27 @@ setupCLI().addCommand({
     }
 });
 
-const command: CLICommand = {
+const uptime: CLICommand = {
     name: "uptime",
     description: "Displays process uptime.",
     requiresClient: false,
-    execute({ logger }) { logger.line(`${Math.floor(process.uptime())} seconds`); }
+    execute({ logger }) {
+        logger.line(`${Math.floor(process.uptime())} seconds`);
+    }
 };
-getCLI()?.addCommand(command);
+getCLI()?.addCommand(uptime);
 ```
 
 | Command option | Meaning | Default |
 | --- | --- | --- |
-| `name` | Lowercase trigger with no slash or whitespace | Required |
-| `description` | One-line help description | Required |
-| `usage` | Help usage string | `/${name}` in help |
-| `aliases` | Additional lowercase triggers | None |
-| `requiresClient` | Reject execution without an attached client | `true` |
+| `name` | Lowercase trigger without leading slash or whitespace | Required |
+| `description` | One-line `/help` description | Required |
+| `usage` | Usage string shown in `/help <cmd>` | `/${name}` |
+| `aliases` | Additional lowercase triggers | `[]` |
+| `requiresClient` | Fail if no client is attached | `true` |
 | `execute` | Sync/async handler receiving `CLICommandContext` | Required |
 
-Registration throws when any name or alias collides, including built-ins and duplicates within the new command. Custom commands appear in lookup, `getAvailableCommands()`, and help. `addCommand()` returns the CLI for chaining.
-
-Context includes `cli`, `logger`, nullable `client`, `args`, `flags`, and `signal`. Commands run serially; stopping the CLI aborts the active command's signal. Put positional args before flags. Long flags consume values until the next flag, support `--key=value`, quotes, repeated values, and lowercase names. Read them with `hasCLIFlag`, `getCLIFlagValue`, and `getCLIFlagValues`. `--client` is reserved and rejected.
-
-`CLILogger` supports `header`, `line`, `group`, `fields`, `table`, `json`, `commandLoader`, and `failure`. `VimcordCLI` and `CLILogger` are type-only exports; obtain instances through `setupCLI()`, `getCLI()`, and the command context.
+- `addCommand()` throws on duplicate names/aliases (including built-ins) and returns the CLI for chaining.
+- `CLICommandContext` provides `{ cli, logger, client, args, flags, signal }`. Commands run serially; stopping the CLI aborts `signal`.
+- Place positional `args` before `--flags`. Flags consume following non-flag tokens or `--key=value`, support quotes and repeated values, and normalize names to lowercase. Read them with `hasCLIFlag`, `getCLIFlagValue`, and `getCLIFlagValues`. `--client` is reserved and rejected.
+- `CLILogger` provides `header`, `line`, `group`, `fields`, `table`, `json`, `commandLoader`, and `failure`. `VimcordCLI` and `CLILogger` are type-only exports; get instances via `setupCLI()`, `getCLI()`, or command context.

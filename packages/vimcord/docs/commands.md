@@ -1,6 +1,6 @@
 # Commands
 
-Default-export a module from each file in the directories configured on the [client](client.md). `login()` owns dispatch and application command synchronization.
+Default-export a command module from each file under the [client's](client.md#module-directories) configured directories. `login()` wires up routing and application command sync.
 
 ## Slash commands
 
@@ -8,11 +8,15 @@ Default-export a module from each file in the directories configured on the [cli
 import { SlashCommandModule } from "vimcord";
 
 export default new SlashCommandModule({
-    builder: b => b.setName("search").setDescription("Finds a saved item.")
-        .addStringOption(o => o.setName("query").setDescription("Item name").setAutocomplete(true)),
+    builder: b =>
+        b
+            .setName("search")
+            .setDescription("Finds a saved item.")
+            .addStringOption(o => o.setName("query").setDescription("Item name").setAutocomplete(true)),
     deferReply: "ephemeral",
     autocomplete({ focused }) {
-        return ["Guide", "Rules"].filter(n => n.toLowerCase().startsWith(String(focused.value).toLowerCase()))
+        return ["Guide", "Rules"]
+            .filter(n => n.toLowerCase().startsWith(String(focused.value).toLowerCase()))
             .map(n => ({ name: n, value: n }));
     },
     async execute({ interaction, user }) {
@@ -21,25 +25,34 @@ export default new SlashCommandModule({
 });
 ```
 
-`builder` accepts a Discord.js builder or a builder callback. Autocomplete may return choices or respond directly and return nothing. `deferReply` is `false`, `true`, or `"ephemeral"`; the default is false. Deferral happens after gates and before the handler.
+- `builder` takes a Discord.js `SlashCommandBuilder` or a callback receiving a fresh one.
+- `deferReply` accepts `false` (default), `true`, or `"ephemeral"`, running after gates and right before `execute`.
+- `autocomplete` receives `{ client, interaction, focused }` and may return up to 25 choices or call `interaction.respond()` directly.
 
-Slash `subcommands` is a record keyed by `name` or `group:name`, matching the builder. A non-empty record must match the builder exactly: a builder subcommand with no entry, or an entry the builder does not declare, throws at construction. Without `subcommands`, `execute` receives every builder subcommand and reads `interaction.options.getSubcommand()` itself. Each entry has `execute`, optional restrictions, `deferReply`, and `autocomplete`. A subcommand's deferral overrides the parent's, including false. Its autocomplete handler takes priority over the parent's.
+For routed subcommands, pass a `subcommands` record keyed by `name` or `group:name`. A non-empty `subcommands` record must match the builder's subcommand paths exactly (missing or undeclared entries throw at construction). Without `subcommands`, `execute` handles every subcommand. Each subcommand entry supports `execute`, restrictions, `deferReply` (overrides parent, including `false`), and `autocomplete` (overrides parent).
 
 ```ts
 import { SlashCommandModule } from "vimcord";
 
 export default new SlashCommandModule({
-    builder: b => b.setName("notes").setDescription("Manages notes.")
-        .addSubcommand(s => s.setName("list").setDescription("Lists your notes.")),
+    builder: b =>
+        b
+            .setName("notes")
+            .setDescription("Manages notes.")
+            .addSubcommand(s => s.setName("list").setDescription("Lists your notes.")),
     subcommands: {
-        list: { async execute({ interaction }) { await interaction.reply("No notes yet."); } }
+        list: {
+            async execute({ interaction }) {
+                await interaction.reply("No notes yet.");
+            }
+        }
     }
 });
 ```
 
 ## Prefix commands
 
-Enable the Discord message intents and privileged Message Content intent, then configure `prefix` on the client. Prefix functions may be sync or async; return null to ignore a message.
+Enable `GatewayIntentBits.GuildMessages` and `GatewayIntentBits.MessageContent`, and set `prefix` (or `allowMention`) on the client. Returning `null` from a prefix function ignores the message.
 
 ```ts
 import { PrefixCommandModule } from "vimcord";
@@ -48,16 +61,19 @@ export default new PrefixCommandModule({
     name: "echo",
     aliases: ["say"],
     description: "Repeats your text.",
-    async execute({ message, content, args, lowerArgs, user, prefix, trigger }) {
-        if (!args.length) { await message.reply(`Usage: ${prefix}${trigger} text`); return; }
+    async execute({ message, content, args, user, prefix, trigger }) {
+        if (!args.length) {
+            await message.reply(`Usage: ${prefix}${trigger} text`);
+            return;
+        }
         await message.reply({ content: `${user.username}: ${content}`, allowedMentions: { parse: [] } });
     }
 });
 ```
 
-Context provides the ready `client`, `user`, `message`, matched `prefix` and `trigger`, and canonical `subcommand` or null. `content` is the remaining text after the command and matched subcommand. `args` splits it on whitespace, and `lowerArgs` lowercases those tokens; both compute on first access. Use `content.split("|")` for a custom delimiter.
-
-Prefix subcommands use `{ name: { aliases?, description?, execute, ...restrictions } }`. Parent restrictions pass first, then subcommand restrictions. A subcommand's `allowBots` overrides the parent's. With no matching subcommand, `execute` is the fallback if supplied; otherwise `onBlocked` receives `unknownRoute`. At least one executable handler is required.
+- Context provides `{ client, user, message, prefix, trigger, subcommand, content, args, lowerArgs }`.
+- `content` is the text after the command and matched subcommand. `args` (whitespace-split) and `lowerArgs` compute lazily on first read. For custom delimiters, split `content` directly (for example `content.split("|")`).
+- `subcommands` maps canonical names to `{ aliases?, description?, execute, ...restrictions }`. Parent restrictions run before subcommand restrictions; a subcommand's `allowBots` overrides the parent's. If no subcommand matches, `execute` runs as fallback; otherwise `onBlocked` receives `unknownRoute`.
 
 ## Context menus
 
@@ -68,7 +84,11 @@ import { MessageContextCommandModule } from "vimcord";
 export default new MessageContextCommandModule({
     builder: b => b.setName("Quote message"),
     async execute({ interaction }) {
-        await interaction.reply({ content: interaction.targetMessage.content || "This message has no text.", flags: "Ephemeral", allowedMentions: { parse: [] } });
+        await interaction.reply({
+            content: interaction.targetMessage.content || "This message has no text.",
+            flags: "Ephemeral",
+            allowedMentions: { parse: [] }
+        });
     }
 });
 ```
@@ -79,27 +99,29 @@ import { UserContextCommandModule } from "vimcord";
 
 export default new UserContextCommandModule({
     builder: b => b.setName("User ID"),
-    async execute({ interaction }) { await interaction.reply({ content: interaction.targetUser.id, flags: "Ephemeral" }); }
+    async execute({ interaction }) {
+        await interaction.reply({ content: interaction.targetUser.id, flags: "Ephemeral" });
+    }
 });
 ```
 
-The module sets the builder's command type, so do not call `setType`. Context menu commands share deferral, registration, restrictions, metadata, and hooks with slash commands.
+Do not call `builder.setType(...)`; the module sets it automatically. Context commands support the same deferral, registration, restrictions, metadata, and hooks as slash commands.
 
 ## Shared options
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `id` | Module ID | Generated human-readable ID |
-| `enabled` | Permit invocation | `true` |
-| `requiresReady` | Wait for readiness | `true` for commands |
+| `id` | Stable module ID | Generated human-readable ID |
+| `enabled` | Allow invocation | `true` |
+| `requiresReady` | Wait for client readiness | `true` |
 | `environment` | `"development"`, `"production"`, or `"both"` | `"both"` |
-| `metadata` | `categories`, `tags`, `emoji`, `examples`, `hidden`, or augmented project fields | `{}`; `hidden` false |
-| `singleInvocation` | Skip matching work already running in this process | `false` |
-| `hooks` | Local gates and failure handlers | None |
-| `registration.global` | Include when syncing global commands | `true`, or `false` when `guilds` is set |
-| `registration.guilds` | Guilds the command is registered in; startup sync pushes it there | None |
+| `metadata` | `categories`, `tags`, `emoji`, `examples`, `hidden`, or augmented fields | `{}` (`hidden: false`) |
+| `singleInvocation` | `true` (command + user) or `{ key: ctx => string }` to skip process-local overlaps | `false` |
+| `hooks` | Local `before`, `onBlocked`, `onError` | None |
+| `registration.global` | Sync as a global app command | `true` (`false` when `guilds` is set) |
+| `registration.guilds` | Guilds to sync this app command to | None |
 
-`singleInvocation: true` keys on module and invoking user. `{ key: ctx => string }` supplies a custom scope. It does not coordinate multiple processes. Annotate a handler declared apart from its module with `SlashCommandContext`, `PrefixCommandContext`, `MessageContextCommandContext`, or `UserContextCommandContext`, or the `Guild` form (`GuildSlashCommandContext` and so on) where `guildOnly: true` guarantees a guild.
+To annotate a handler declared outside its module, use `SlashCommandContext`, `PrefixCommandContext`, `MessageContextCommandContext`, or `UserContextCommandContext`, or the guild-narrowed variants (`GuildSlashCommandContext`, etc.) when `guildOnly: true`.
 
 ## Permissions
 
@@ -112,37 +134,40 @@ export default new PrefixCommandModule({
     guildOnly: true,
     botPermissions: [PermissionFlagsBits.SendMessages],
     access: { permissions: [PermissionFlagsBits.ManageGuild], staff: true },
-    async execute({ message }) { await message.reply(`Auditing ${message.guild.name}`); }
+    async execute({ message }) {
+        await message.reply(`Auditing ${message.guild.name}`);
+    }
 });
 ```
 
 | Restriction | Rule | Default |
 | --- | --- | --- |
-| `guildOnly` | Must run in a guild; true also narrows context, and limits app command builders to the guild context | `false` |
-| `botPermissions` | Bot must hold all permissions in the invoking channel | None |
-| `allowBots` | Other bots may invoke it | `false` |
+| `guildOnly` | Require a guild; narrows context and defaults slash/context builders to `InteractionContextType.Guild` | `false` |
+| `botPermissions` | Bot must hold all listed permissions in the invoking channel | None |
+| `allowBots` | Allow other bots to run the command | `false` |
 | `access.permissions` | User holds all listed channel permissions | None |
 | `access.users` | User matches a configured user | None |
-| `access.roles` | User holds any listed role in the invoking or configured staff guild | None |
+| `access.roles` | User holds any listed role in the invoking guild or configured staff guild | None |
 | `access.guildOwner` | User owns the invoking guild | `false` |
 | `access.staff` | User is configured bot staff | `false` |
 
-Hard restrictions (`guildOnly`, bot permissions, and bot filtering) must all pass. Any configured `access` grant is sufficient. An omitted access object, an empty object, or empty grant arrays permit everyone after hard restrictions. Staff are only granted access where `staff: true` is present. Role IDs match either the invoking guild or the configured staff guild, including in DMs when a staff guild is available.
-
-Unrecognized `access` keys log one warning per command or subcommand at construction. The warning names the command, any subcommand, and the ignored keys. When no recognized grant is configured, it says access is open to everyone passing the remaining restrictions. For `botOwner`, it recommends `access: { users: [...] }`. Warnings do not change access checks or run during invocation.
-
-`guildOnly: true` on a slash or context command sets the builder's contexts to `InteractionContextType.Guild`, so Discord hides it in DMs; contexts set on the builder win. Use default member permissions for other Discord-side availability. `testCommandPermissions(ctx, restrictions)` provides the same runtime check and may return a promise. Its failed result is discriminated on `reason: MissingPermissionReason`: `MissingUserPermissions` carries `missingUserPermissions`, `MissingBotPermissions` carries `missingBotPermissions`, `MissingRole` carries `missingRoles`, and the other reasons carry none of them. A `permission` block narrows the same way.
+- Hard restrictions (`guildOnly`, `allowBots`, `botPermissions`) must all pass. Any single matching `access` grant permits access; omitting `access` (or leaving it empty) allows everyone past hard restrictions.
+- Unrecognized keys in `access` log a warning at construction and are ignored at runtime.
+- Builder contexts set explicitly on a slash/context builder take precedence over `guildOnly: true`.
+- `testCommandPermissions(ctx, restrictions)` runs the same check manually. Failed results (and `permission` blocks) discriminate on `reason: MissingPermissionReason`: `MissingUserPermissions` carries `missingUserPermissions`, `MissingBotPermissions` carries `missingBotPermissions`, and `MissingRole` carries `missingRoles`.
 
 ## Hooks
 
-Set client hooks on `hooks`, and local hooks on each module. Top-level `before`, `onBlocked`, and `onError` cover every command kind; their context always has `client`, `user`, and `module`, and `"interaction" in ctx` or `"message" in ctx` narrows it. `prefix`, `slash`, and `context` add hooks for one kind.
+Set global hooks on the client's `hooks` option and per-command hooks on each module. Top-level hooks cover every command kind (`client`, `user`, `module`, narrowed via `"interaction" in ctx` or `"message" in ctx`); `prefix`, `slash`, and `context` scope to one kind.
 
 ```ts
 import type { GlobalCommandHooks } from "vimcord";
 
 const hooks: GlobalCommandHooks = {
     before: async ({ user }) => !user.bot,
-    onError({ client }, error) { client.logger.error("Command failed", error); },
+    onError({ client }, error) {
+        client.logger.error("Command failed", error);
+    },
     prefix: {
         async onBlocked({ message }, block) {
             if (block.kind === "running") return;
@@ -152,26 +177,28 @@ const hooks: GlobalCommandHooks = {
 };
 ```
 
-`before` runs the top-level hook, then the kind's, then the local one; each must return exactly true. Respond inside a gate when denying access. `onBlocked` and `onError` use the local callback, else the kind's, else the top-level one, else the default reply.
-
-`onBlocked(ctx, block)` receives `environment`, `permission`, `running`, or `unknownRoute`. Permission blocks carry the failure reason and missing fields; unknown routes carry `path`. A present `onBlocked` owns every block; blocks never reach `onError`. Handler, gate, and preparation errors go to `onError(ctx, error)`; without one they are logged and get the default error reply. Hook errors are logged.
+- `before` chains top-level -> kind -> module; every hook must return `true`. Reply inside `before` if you deny access there.
+- `onBlocked(ctx, block)` and `onError(ctx, error)` pick the most specific hook defined (module -> kind -> top-level), falling back to default replies.
+- `block.kind` is `"environment"`, `"permission"`, `"running"`, or `"unknownRoute"` (carries `path`). Blocks never go to `onError`.
+- Execution order: enabled/readiness -> environment -> parent restrictions -> route & subcommand restrictions -> `before` gates -> `singleInvocation` lock -> `deferReply` -> `execute`.
 
 ## Default replies
 
-When no hook takes a block or error, the command answers from the client's `ux.command` config. A string is sent; `null` stays silent, except that interactions still get a built-in sentence for `environment` and `running`, so Discord never shows "The application did not respond". Interactions get an ephemeral reply, an edit of a pending deferral, or a follow-up once answered. Prefix commands reply to the message without pings. Blocks from a bot invoker are always silent, and a failed send is only logged in verbose mode.
+When no `onBlocked` or `onError` hook handles an invocation, commands reply using `client` option `ux.command`. Set any key to `null` to stay silent (interactions still get a built-in ephemeral message for `environment` and `running` so Discord never times out). Bot invokers never receive block replies.
 
 ```ts
-const client = new Vimcord({ intents, ux: { command: { noAccess: "Staff only.", running: "Still working on your last one." } } });
+const client = new Vimcord({
+    intents,
+    ux: { command: { noAccess: "Staff only.", running: "Still working on your last one." } }
+});
 ```
 
-| Key | Sent for | Default |
+| Key | Trigger | Default |
 | --- | --- | --- |
 | `command.noAccess` | No `access` grant matched | `"You don't have permission to use this command."` |
-| `command.botMissingPermissions` | The bot lacks `botPermissions` | `"I'm missing permissions needed to run this command."` |
-| `command.notInGuild` | `guildOnly`, or a guild-only grant, outside a guild | `"This command can only be used in a server."` |
-| `command.unknownSubcommand` | `unknownRoute`; `$PATH` is the unmatched path | `"Subcommand '$PATH' was not found."` |
-| `command.environment` | `environment` excludes the current mode | `null`: prefix commands stay silent; interactions get `"This command isn't available right now."` |
-| `command.running` | `singleInvocation` skipped an overlapping run | `null`: prefix commands stay silent; interactions get `"You're already running this command."` |
-| `command.error` | The handler, a gate, or deferral threw; the error is still logged | `"Something went wrong while running this command."` |
-
-Order: enabled/readiness, environment, parent restrictions, route and subcommand restrictions, global/local gates, single-invocation lock, deferral, handler. Hook context includes the typed running `module`, `client`, and command fields.
+| `command.botMissingPermissions` | Bot lacks `botPermissions` | `"I'm missing permissions needed to run this command."` |
+| `command.notInGuild` | `guildOnly` or guild-only grant used outside a guild | `"This command can only be used in a server."` |
+| `command.unknownSubcommand` | `unknownRoute` (`$PATH` interpolates the unmatched path) | `"Subcommand '$PATH' was not found."` |
+| `command.environment` | `environment` excludes current mode | `null` (interactions: `"This command isn't available right now."`) |
+| `command.running` | `singleInvocation` skipped an overlap | `null` (interactions: `"You're already running this command."`) |
+| `command.error` | Handler, gate, or deferral threw (error is still logged) | `"Something went wrong while running this command."` |

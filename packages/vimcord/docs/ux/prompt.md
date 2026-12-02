@@ -1,6 +1,6 @@
 # Prompts
 
-`promptMessage` sends confirmation buttons and waits for a decision. It always returns the final message with a status.
+`promptMessage(target, options?)` sends confirm/reject buttons (plus optional extra buttons) and resolves with the decision and final message.
 
 ```ts
 import { ButtonBuilder, ButtonStyle } from "discord.js";
@@ -9,44 +9,49 @@ import { promptMessage } from "vimcord";
 const result = await promptMessage(interaction, {
     content: "Delete this draft?",
     flags: "Ephemeral",
-    extraButtons: [new ButtonBuilder().setCustomId("draft:archive").setLabel("Archive instead").setStyle(ButtonStyle.Secondary)],
+    extraButtons: [
+        new ButtonBuilder().setCustomId("draft:archive").setLabel("Archive instead").setStyle(ButtonStyle.Secondary)
+    ],
     onResolve: ({ status }) => ({ action: "disable", content: `Decision: ${status}` })
 });
+
 if (result.status === "confirmed") await deleteDraft();
 if (result.status === "custom" && result.customId === "draft:archive") await archiveDraft();
 ```
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `participants` | Users, members, IDs, or `"anyone"` | Inferred from target trigger |
-| `content` | Message text | Omitted |
-| `embed` | Embed displayed above buttons (`null` suppresses the default embed) | Global prompt title and description (colored with `ux.embedColor`) when no other content is supplied |
-| `buttons.confirm`, `.reject` | Builders or callbacks overriding decision buttons | Global prompt buttons |
-| `extraButtons` | Up to three extra buttons, each with a custom ID | `[]` |
-| `idle` | End after no accepted click for this many milliseconds | Global `defaultIdle` (`60_000`) |
-| `timeout` | Absolute duration; cannot combine with idle | None |
-| `onResolve` | Action or callback receiving the result | `"disable"` |
-| Send options | `flags`, `method`, `embeds`, `files`, `allowedMentions`, `deleteAfter`, and other [dynaSend](dyna-send.md) fields | Inferred |
+| `participants` | Users, members, IDs, or `"anyone"` (`[]` allows nobody) | Inferred from target |
+| `embed` | Embed above buttons, or `null` to suppress the default prompt embed | Built-in prompt embed (when no other content is provided) |
+| `buttons.confirm`, `buttons.reject` | `ButtonBuilder` or `(defaultBtn) => ButtonBuilder` override | Global prompt buttons |
+| `extraButtons` | Up to 3 extra `ButtonBuilder`s with unique `customId`s (not `prompt:confirm`/`prompt:reject`) | `[]` |
+| `idle` / `timeout` | Idle or absolute duration in ms (mutually exclusive) | Global `defaultIdle` (`60_000`) |
+| `onResolve` | `"disable"`, `"clear"`, `"delete"`, `"keep"`, or callback returning action / `{ action, ...messageEdit }` | `"disable"` |
+| Send options | `content`, `flags`, `method`, `embeds`, `files`, `allowedMentions`, `deleteAfter`, etc. | Inferred via [dynaSend](dyna-send.md) |
 
-Prompts force a returned message for collection. [Participant rules](collector.md#participants) require explicit access for guild channels, edits, and replies to bot messages; an empty list permits nobody. Extra buttons cannot use reserved IDs `prompt:confirm` or `prompt:reject` and always resolve the prompt.
+## Result
 
-| Result status | Meaning |
+`PromptMessageResult` always includes `status` and `message`, plus `interaction` and `user` when a button was clicked (and `customId` when `status === "custom"`):
+
+| `status` | Meaning |
 | --- | --- |
-| `confirmed` | Confirm was pressed |
-| `rejected` | Reject was pressed |
-| `custom` | An extra button was pressed; `customId` identifies it |
-| `timeout` | No decision before collection ended, including external stops |
+| `"confirmed"` | Confirm button clicked |
+| `"rejected"` | Reject button clicked |
+| `"custom"` | An extra button was clicked (`result.customId` identifies it) |
+| `"timeout"` | Ended without a click (including manual/external collector stop) |
 
-The result always contains `message`, plus the clicked `interaction` and `user` when a button resolved it. `onResolve` may return `"disable"`, `"clear"`, `"delete"`, `"keep"`, or `{ action, ...messageEdit }`. String actions and synchronous `onResolve` callbacks acknowledge and update the message in a single `interaction.update()` call; async callbacks acknowledge in parallel before applying the final edit. If the message was deleted, resolution callbacks still run and editing is skipped.
+- [Participant rules](collector.md#participants) apply: guild channels, message edits, and replies to bots require explicit `participants`.
+- Fast `onResolve` callbacks update the message in a single `interaction.update()`; slower async callbacks auto-defer before Discord's 3-second deadline and edit afterward. If the message was deleted, `onResolve` still runs and the edit is skipped.
 
 ## Global appearance
+
+Configure under `client` option `ux.prompt`:
 
 | Setting | Default |
 | --- | --- |
 | `prompt.defaultTitle` | `"Confirmation Required"` |
 | `prompt.defaultDescription` | `"Please confirm or reject this action."` |
-| `prompt.buttons.confirm` | Green Confirm button |
-| `prompt.buttons.reject` | Red Reject button |
-| `prompt.highlightSelectedButton` | `false` |
+| `prompt.buttons.confirm` / `.reject` | Green `"Confirm"` / Red `"Reject"` buttons |
+| `prompt.highlightSelectedButton` | `false` (when `true`, dims unchosen decision buttons on `"disable"` cleanup) |
 
-Configure these with the client's `ux.prompt` option. Highlighting applies when the resolution action disables components. Use [BetterModal](modal.md) when the answer needs typed text or selections.
+Use [BetterModal](modal.md) when you need text input or select menus.

@@ -1,50 +1,57 @@
 # Paginators
 
-A paginator sends chapters of pages and handles navigation. All indexes in the API are zero-based; the Jump modal displays one-based page numbers.
+`Paginator` sends chapter-based pages with button/select navigation. All API indexes are zero-based; the Jump modal displays one-based page numbers.
 
 ```ts
 import { BetterEmbed, Paginator } from "vimcord";
 
-const paginator = new Paginator({ nav: "long", jump: true })
-    .addChapter({ label: "Guide", value: "guide", pages: [
+const paginator = new Paginator({ nav: "long", jump: true }).addChapter({
+    label: "Guide",
+    value: "guide",
+    pages: [
         new BetterEmbed({ title: "Getting started", description: "Run /help." }),
         new BetterEmbed({ title: "Commands", description: "Run /notes list." })
-    ] });
+    ]
+});
+
 await paginator.send(interaction);
 ```
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `pages` | Initial pages in a chapter labeled Default | `[]` |
-| `chapters` | Initial chapters added in select menu order | `[]` |
-| `nav` | `"short"` for back/next, `"long"` adds first/last | `"short"` |
-| `jump` | Adds a page-jump modal | `false` |
-| `idle` | End after this long without an accepted click | Global `defaultIdle` (`60_000`) |
-| `timeout` | Absolute duration; mutually exclusive with idle | None |
-| `onResolve` | Cleanup action or callback receiving `{ message, reason }` | Global `paginator.onResolve` (`"disable"`) |
-| `chapterSelectPosition` | Chapter select relative to supplied send components; navigation is last | `"afterComponents"` |
-| `onLoading` | Placeholder returned while a lazy destination loads | None |
+| `pages` | Shorthand pages added as a `"Default"` chapter | `[]` |
+| `chapters` | Initial chapters in select menu order | `[]` |
+| `nav` | `"short"` (`<`, `>`) or `"long"` (`<<`, `<`, `>`, `>>`) | `"short"` |
+| `jump` | Add a Jump button and modal | `false` |
+| `idle` | End after this many ms without an accepted click | Global `defaultIdle` (`60_000`) |
+| `timeout` | Absolute duration in ms (mutually exclusive with `idle`) | None |
+| `onResolve` | Cleanup action or callback receiving `{ message, reason }` | `ux.paginator.onResolve` (`"disable"`) |
+| `chapterSelectPosition` | `"beforeComponents"` or `"afterComponents"` relative to extra send components | `"afterComponents"` |
+| `onLoading` | Placeholder page shown during slow lazy loads (>150ms) | None |
 
-Pass participants in `send(target, { participants })`, with other [send options](dyna-send.md). The same [participant rules](collector.md#participants) apply: infer from a human trigger, require an explicit list for guild channels, message edits, or replies to a bot's message. `[]` permits nobody; `"anyone"` permits everyone. A reply to a bot's guild message fails before sending when participants are missing. Fresh interaction replies request their message automatically.
+Pass `participants` and other [dynaSend](dyna-send.md) fields to `paginator.send(target, options?)`. [Participant rules](collector.md#participants) apply: targets without a trigger (guild channels, edits, replies to bots) require explicit `participants`.
 
-## Chapter inputs
+## Chapters and pages
 
-`addChapter(chapter)` accepts `PaginatorChapterInput`. All variants have Discord select option fields (`label`, optional `description`, `emoji`, `default`) and optional stable `value`. Up to 25 chapters are allowed, and values must be unique.
+`addChapter(chapter)` takes a `PaginatorChapterInput` (Discord select option fields `label`, optional `description`/`emoji`/`default`, optional unique `value`, plus one source). Up to 25 chapters are allowed.
 
-| Source | Fields | Loading |
+| Source | Fields | Behavior |
 | --- | --- | --- |
-| Static | `pages: [...]` | Already available |
-| Chapter loader | `load: () => pages` | Once on first opening, cached until reload |
-| Page loader | `pageCount`, `page: (index, context) => page` | On each requested page |
+| Static | `pages: PageResolvable[]` | In memory |
+| Chapter loader | `load: () => Chapter \| Promise<Chapter>` | Loads once on first visit; cached until `reloadChapter()` |
+| Page loader | `pageCount: number`, `page: (index, { setPageCount }) => PageResolvable` | Loads on every visit |
 
-A page is a string, embed, BetterEmbed, attachment, container, array of embeds, `{ content?, embeds?, files? }`, or `{ containers, files? }`. An inner array is one page with several embeds. Attach files to the page payload that needs them.
+A `PageResolvable` is a `string`, embed, `BetterEmbed`, `AttachmentBuilder`, `BetterContainer`/`ContainerBuilder`, embed array, `{ content?, embeds?, files? }`, or `{ containers, files? }`. Keep one format (ordinary or Components V2) across all pages and `onLoading` placeholders in a paginator.
 
 ```ts
 import { Paginator } from "vimcord";
 
-const paginator = new Paginator({ onLoading: () => ({ content: "Loading users..." }) })
+const paginator = new Paginator({ onLoading: () => ({ content: "Loading..." }) })
     .addChapter({ label: "Users", value: "users", load: async () => loadUsers() })
-    .addChapter({ label: "Records", value: "records", pageCount: 20,
+    .addChapter({
+        label: "Records",
+        value: "records",
+        pageCount: 20,
         page: async (index, { setPageCount }) => {
             const result = await loadRecordPage(index);
             setPageCount(Math.max(1, result.pageCount));
@@ -53,13 +60,11 @@ const paginator = new Paginator({ onLoading: () => ({ content: "Loading users...
     });
 ```
 
-Page counts must be positive integers. `setPageCount(count)` corrects a changing count; if the requested page disappeared, the new last page loads instead. `reloadChapter(index?)` invalidates a chapter loader's cache and reloads the selected chapter. A failed reload keeps the previous chapter available and logs the failure. Select an earlier page before retrying a reload that removed the current page.
+- `setPageCount(count)` requires a positive integer; if the current page is now out of range, the new last page loads automatically.
+- `reloadChapter(index?)` clears a chapter loader's cache and re-renders if currently open (failed reloads keep the previous cache).
+- `replaceChapters(staticChapters)` swaps all chapters and re-renders, preserving selection by `value` (or index if omitted) and clamping the page index.
 
-`replaceChapters([{ label, value, pages }])` replaces static chapters and re-renders. Stable values preserve selection through reordering; omitted values preserve position. A shorter chapter clamps the page; removing the selected chapter returns to the first chapter/page. An empty replacement or chapter throws.
-
-## Loading and Components V2
-
-`onLoading(destination)` runs only for lazy loads. Returning nothing keeps the existing page visible. A returned placeholder appears after a 150 ms loading delay and must use the same page format.
+## Components V2 example
 
 ```ts
 import { BetterContainer, Paginator } from "vimcord";
@@ -73,9 +78,7 @@ const paginator = new Paginator({
 });
 ```
 
-Use ordinary content/embeds throughout one paginator, or Components V2 containers throughout. Static mixtures fail before send; invalid lazy results fail before edit. Placeholders follow the same rule. Navigation edits replace page files and content while preserving the paginator controls.
-
-## Events and custom controls
+## Events and controls
 
 ```ts
 import { ButtonBuilder, ButtonStyle } from "discord.js";
@@ -83,47 +86,40 @@ import { ButtonBuilder, ButtonStyle } from "discord.js";
 paginator.on("paginate", ({ previous, destination, action, page }) => {
     console.log(previous.nested, destination.nested, action, page);
 });
-paginator.insertButtonAt(1, new ButtonBuilder().setCustomId("guide:feedback").setLabel("Feedback").setStyle(ButtonStyle.Secondary));
-paginator.onComponent("guide:feedback", async i => { await i.reply({ content: "Thanks!", flags: "Ephemeral" }); });
+paginator.insertButtonAt(
+    1,
+    new ButtonBuilder().setCustomId("guide:feedback").setLabel("Feedback").setStyle(ButtonStyle.Secondary)
+);
+paginator.onComponent("guide:feedback", async i => {
+    await i.reply({ content: "Thanks!", flags: "Ephemeral" });
+});
 ```
 
-| Method or event | Meaning |
+| Method / Event | Purpose |
 | --- | --- |
-| `on` / `once` | Observe an event repeatedly or once |
-| `paginate` | One event after a successful changed navigation edit |
-| `collect` | Accepted interaction, current page, and index before its handler |
-| `preTimeout` / `postTimeout` | Message before and after resolution, including manual stops |
-| `onComponent(id, handler, { deferUpdate? })` | Custom ID handler; deferUpdate defaults false |
-| `insertButtonAt(index, button)` | Insert at a zero-based rendered navigation position |
-| `removeButtonAt(...indexes)` | Remove using the same insertion positions |
-| `setNav("short" \| "long")` | Change navigation layout |
-| `setPage(chapter?, page?)` | Navigate, defaulting to current indexes |
-| `refresh()` | Re-render the loaded page without loading or emitting paginate |
-| `spliceChapters(index, count)` | Remove chapters and reset current page |
-| `stop(reason = "manual")` | End navigation and apply resolution |
+| `on(event, fn)` / `once(event, fn)` | Listen to `paginate`, `collect`, `preTimeout`, or `postTimeout` |
+| `onComponent(customId, fn, { deferUpdate? })` | Handle a custom button/select (`deferUpdate` defaults to `false`; keep `false` if opening a modal) |
+| `insertButtonAt(index, button)` / `removeButtonAt(...indexes)` | Add or remove custom buttons in the nav row by insertion index |
+| `setNav("short" \| "long")` | Change nav layout |
+| `setPage(chapter?, page?)` | Jump to a zero-based chapter/page |
+| `refresh()` | Re-render current page without reloading or emitting `paginate` |
+| `spliceChapters(index, count)` | Remove chapters and clamp the current index |
+| `stop(reason = "manual")` | Stop collection and run `onResolve` |
 
-Initial sends, unchanged positions, refreshes, placeholders, and cleanup do not emit paginate. Events and custom IDs use separate registration methods. Custom handlers normally acknowledge their interactions; `deferUpdate: true` does it first, which is unsuitable when the handler must open a modal. Participant filtering covers every custom ID.
+`paginate` fires only after a navigation edit that changes the page (not on initial send, unchanged page, `refresh()`, loading placeholders, or cleanup).
 
-## Jump and status messages
+## Global appearance and status messages
 
-```ts
-const client = new Vimcord({ intents, ux: { paginator: { messages: {
-    loadFailed: "That page could not be loaded.",
-    expired: "This paginator has expired.",
-    chapterChanged: "The chapter changed. Open Jump again."
-} } } });
-```
+Configure under `client` option `ux.paginator`:
 
-| Global setting | Default |
+| Setting | Default |
 | --- | --- |
 | `paginator.notAParticipantMessage` | Inherits `collector.notAParticipantMessage` |
-| `paginator.messages.loadFailed` | `null` |
-| `paginator.messages.expired` | `null` |
-| `paginator.messages.chapterChanged` | `null` |
+| `paginator.messages.loadFailed` / `.expired` / `.chapterChanged` | `null` (acknowledge silently; string sends ephemeral reply) |
 | `paginator.jumpModal.title` | `"Jump to Page"` |
-| `paginator.jumpModal.label`, `.placeholder` | `"Page number"` |
-| `paginator.jumpModal.description`, `.invalidPageMessage` | `"Enter a page number between 1 and $MAX_PAGE."` |
+| `paginator.jumpModal.label` / `.placeholder` | `"Page number"` |
+| `paginator.jumpModal.description` / `.invalidPageMessage` | `"Enter a page number between 1 and $MAX_PAGE."` |
 | `paginator.jumpModal.timeout` | Inherits `modal.timeout` |
-| `paginator.buttons` | Labels `<<`, `<`, `Jump`, `>`, `>>` |
+| `paginator.buttons` | `{ first: "<<", back: "<", jump: "Jump", next: ">", last: ">>" }` (`label` and/or `emoji`) |
 
-Null status messages silently acknowledge when necessary; strings send ephemeral responses. Jump text supports `$CURRENT_PAGE` and `$MAX_PAGE`. Global button entries accept `label` and `emoji`; emojis may be Unicode strings or `{ name, id?, animated? }`.
+Jump modal strings support `$CURRENT_PAGE` and `$MAX_PAGE`.

@@ -1,53 +1,58 @@
 # Modals
 
-Chain `BetterModal` input methods so each custom ID becomes a typed field on the result. Every input requires a unique `customId` and a `label`. Use a command or component interaction that can show a modal, before deferring or replying to it.
+`BetterModal` builds Discord modals where every chained `add*` call adds a typed key to `result.fields`. Show it from a command or component interaction before deferring or replying.
 
 ```ts
 import { BetterModal } from "vimcord";
 
 const modal = new BetterModal({ title: "Edit profile" })
     .addTextInput({ customId: "bio", label: "Bio", maxLength: 200 })
-    .addStringSelect({ customId: "theme", label: "Theme", options: [
-        { label: "Light", value: "light" }, { label: "Dark", value: "dark" }
-    ] });
+    .addStringSelect({
+        customId: "theme",
+        label: "Theme",
+        options: [
+            { label: "Light", value: "light" },
+            { label: "Dark", value: "dark" }
+        ]
+    });
+
 const result = await modal.showAndAwait(interaction);
 if (result) {
-    const bio: string = result.fields.bio;
-    const themes: readonly string[] = result.fields.theme;
-    await result.reply({ content: `${bio} (${themes.join(", ")})`, flags: "Ephemeral" });
+    await result.reply({
+        content: `${result.fields.bio} (${result.fields.theme.join(", ")})`,
+        flags: "Ephemeral"
+    });
 }
 ```
 
-| Constructor option | Meaning | Default |
+## Inputs
+
+Every input method takes its Discord.js component fields plus `label`, optional `description`, and a unique camelCase `customId`. Discord allows at most 5 top-level components per modal.
+
+| Method | Field type in `result.fields` | Notes |
 | --- | --- | --- |
-| `customId` | Modal submission route | Generated random ID |
-| `title` | Modal title | Required before showing |
+| `addTextInput` | `string` | Defaults to `TextInputStyle.Short`, `required: false` |
+| `addStringSelect` | `readonly string[]` | Empty array if nothing selected |
+| `addCheckbox` | `boolean` | |
+| `addCheckboxGroup` | `readonly string[]` | Empty array if nothing selected |
+| `addRadioGroup` | `string \| null` | `null` if nothing selected |
+| `addUserSelect` | `Collection<Snowflake, User>` | Empty collection if nothing selected |
+| `addRoleSelect` | `Collection<Snowflake, Role \| APIRole>` | Empty collection if nothing selected |
+| `addChannelSelect` | `Collection<Snowflake, ...>` | Empty collection if nothing selected |
+| `addMentionableSelect` | `{ users, members, roles }` collections | Empty collections if nothing selected |
+| `addFileUpload` | `Collection<Snowflake, Attachment>` | Empty collection if nothing uploaded |
+| `addTextDisplay` | None | Static display text (`{ content }`) |
 
-| Method | Submitted field |
-| --- | --- |
-| `addTextInput` | `string`; Short style and required false unless overridden |
-| `addStringSelect` | `readonly string[]` |
-| `addCheckbox` | `boolean` |
-| `addCheckboxGroup` | `readonly string[]` |
-| `addRadioGroup` | `string \| null` |
-| `addUserSelect` | Discord.js user collection |
-| `addRoleSelect` | Discord.js role collection |
-| `addChannelSelect` | Discord.js channel collection |
-| `addMentionableSelect` | Resolved users, members, and roles collections |
-| `addFileUpload` | Discord.js attachment collection |
-| `addTextDisplay` | No field; display content only |
+- Chain `add*` calls (or capture the returned builder) so TypeScript tracks the accumulated `Fields` type.
+- Constructor takes `{ customId?, title? }` (`customId` defaults to a random ID; `title` is required before showing).
+- `setTitle(title)` updates the title; `clone({ customId?, title? })` copies inputs with a fresh `customId` by default so concurrent users do not collide; `toJSON()` returns Discord API modal JSON.
 
-Inputs accept their Discord.js component data plus `label`, optional `description`, and camelCase `customId`, including inputs backed by raw API component shapes. Empty selections return empty collections or arrays. A radio group with no selection returns null. Discord allows at most five top-level modal components; duplicate input IDs throw.
+## Showing and awaiting
 
-`setTitle()` changes the title; `clone(options?)` copies the modal and its typed readers with a fresh `customId` by default (pass `{ customId?, title? }` to override); `toJSON()` returns Discord API data. Keep builder calls chained or assign their returned builder so TypeScript retains the new field keys.
+- `show(interaction, options?)`: shows the modal without waiting.
+- `showAndAwait(interaction, options?)`: shows the modal and awaits submission.
+- `awaitSubmit(interaction, options?)`: awaits submission after a separate `show()`.
 
-## Submission
+Await options: `{ timeout?: number, deferUpdate?: boolean }` (`timeout` defaults to `ux.modal.timeout`, `60_000`ms; `deferUpdate` defaults to `false`).
 
-`show(interaction)` displays without waiting. `showAndAwait(interaction, options?)` displays and waits. `awaitSubmit(interaction, options?)` waits after a separate show.
-
-| Await option | Meaning | Default |
-| --- | --- | --- |
-| `timeout` | Milliseconds to wait | Global `modal.timeout` (`60_000`) |
-| `deferUpdate` | Defer the submitted interaction before returning | `false` |
-
-A timeout returns null; other errors propagate. Results contain `interaction`, typed `fields`, `reply(options)`, and `followUp(options)`. Reply uses inferred delivery; a fresh reply returns null unless withResponse is true. Follow-up returns a message. For a text confirmation form, read and validate `result.fields` yourself.
+`showAndAwait` and `awaitSubmit` return `null` on timeout (other errors propagate). A submission result provides `{ interaction, fields, reply, followUp }`, where `reply` and `followUp` use [dynaSend](dyna-send.md) semantics.

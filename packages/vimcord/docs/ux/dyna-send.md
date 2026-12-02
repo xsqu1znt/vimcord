@@ -1,6 +1,6 @@
 # Sending messages
 
-`dynaSend(target, options)` selects delivery from the Discord target. At least one of content, embeds, components, files, stickers, poll, or forward must be supplied.
+`dynaSend(target, options)` infers how to send based on the Discord target. At least one content field (`content`, `embeds`, `components`, `files`, `stickers`, `poll`, or `forward`) is required.
 
 ```ts
 import { MessageFlags } from "discord.js";
@@ -15,37 +15,34 @@ await dynaSend(interaction, { content: "One more thing", method: "followUp" });
 await dynaSend(channel, { components: [new BetterContainer().addText("Ready")], flags: MessageFlags.IsComponentsV2 });
 ```
 
+## Target inference
+
 | Target | Inferred delivery |
 | --- | --- |
-| Fresh repliable interaction | Initial reply |
-| Replied or deferred interaction | Edit original reply |
-| Message | Reply to that message |
-| Sendable text channel | Channel send |
-| User or guild member | DM |
+| Fresh repliable interaction | `interaction.reply()` |
+| Replied or deferred interaction | `interaction.editReply()` |
+| Message | `message.reply()` |
+| Text-based channel | `channel.send()` |
+| User or guild member | DM (`send()`) |
+
+## Options
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `method` | `"followUp"` for interactions, `"edit"` for messages or interactions | Inferred |
-| `content` | Message text | Omitted |
-| `embeds` | Discord embeds or BetterEmbed instances | Omitted |
-| `components` | Action rows, ContainerBuilder, or BetterContainer instances, or a flat list of buttons split into rows of 5 | Omitted |
-| `files` | Attachments | Omitted |
-| `stickers` | Discord stickers | Omitted |
-| `poll` | Discord poll data | Omitted |
+| `method` | Override delivery: `"followUp"` (interactions) or `"edit"` (interactions/messages) | Inferred |
+| `content`, `embeds`, `files`, `stickers`, `poll`, `forward` | Message payload fields (`embeds` accepts `BetterEmbed`) | Omitted |
+| `components` | Action rows, `ContainerBuilder`, `BetterContainer`, or flat `ButtonBuilder[]` (split into rows of 5) | Omitted |
 | `flags` | Discord message flags | Omitted |
-| `withResponse` | Require the sent message to be returned | `false` |
-| `allowedMentions` | Which mentions may notify | Discord.js defaults |
-| `reply` | Channel message reference | Omitted |
-| `forward` | Forward reference | Omitted |
-| `tts` | Text-to-speech | `false` |
-| `deleteAfter` | Delete returned message after this many milliseconds | No deletion |
+| `withResponse` | Return the sent message on a fresh interaction reply (throws if Discord returns none) | `false` |
+| `allowedMentions`, `reply`, `tts` | Standard Discord.js send options | Discord.js defaults |
+| `deleteAfter` | Delete the returned message after this many ms (no-op if no message was returned) | Disabled |
 
-An incompatible explicit method throws. Ephemeral is removed for non-interaction sends; edits also remove SuppressNotifications. Direct Components V2 sends must include the IsComponentsV2 flag; `BetterContainer.send()` adds it automatically.
+- Passing an incompatible `method` for the target throws.
+- `Ephemeral` is stripped on non-interaction sends; edits strip both `Ephemeral` and `SuppressNotifications`.
+- Direct Components V2 sends require `flags: MessageFlags.IsComponentsV2` (`BetterContainer.send()` adds it automatically).
 
-## Returned messages
+## Return types
 
-A fresh interaction reply returns null unless `withResponse: true` is provided. That option throws if Discord returns no message. Message, channel, and DM sends return a message, as do explicit edit and follow-up sends. A replied interaction's inferred edit returns a message at runtime, though its broad overload still allows null.
-
-`TriggeredMessage` is a type-only marker for a sent message whose human trigger is known. Sends through interactions, human messages, users, and members can carry it. Guild channel sends and explicit message edits return ordinary Message types, so a [collector](collector.md) requires explicit participants. `SentMessage<T>` describes that distinction for a target type.
-
-`BetterEmbed` and `BetterContainer` expose `send`, `followUp`, and `edit` with the same return rules. Paginators and prompts request their message automatically. Delayed deletion only runs when a message was returned.
+- Fresh interaction replies return `null` unless `withResponse: true`. Message, channel, DM, follow-up, and edit sends always return the `Message`.
+- Targets that identify the invoking user (interactions, human messages, users, members) return `TriggeredMessage`, allowing [BetterCollector](collector.md) to infer `participants`. Guild channel sends and `method: "edit"` return a plain `Message`.
+- `BetterEmbed` and `BetterContainer` expose `.send()`, `.followUp()`, and `.edit()` with the same rules. `Paginator` and `promptMessage` always set `withResponse: true`.
