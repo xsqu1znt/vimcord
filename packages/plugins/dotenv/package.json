@@ -1,6 +1,6 @@
 {
     "name": "@vimcord/plugin-dotenv",
-    "version": "0.1.12",
+    "version": "1.0.0",
     "description": "Dotenv plugin for Vimcord to load environment variables during client startup.",
     "author": "xsqu1znt",
     "license": "MIT",
