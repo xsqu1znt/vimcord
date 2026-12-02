@@ -1,31 +1,14 @@
-import type { AppCommandModuleOptions } from "@/abstracts/index.js";
+import type { ContextCommandModuleOptions } from "@/abstracts/index.js";
 
-import { ApplicationCommandType, ContextMenuCommandBuilder } from "discord.js";
-import { AbstractCommandModule, CommandModuleType } from "@/abstracts/index.js";
+import { ApplicationCommandType } from "discord.js";
+import { CommandModuleType } from "@/abstracts/index.js";
+import { ContextCommandModule } from "./ContextCommandModule.js";
 
-type MessageContextCommandModuleOptions = AppCommandModuleOptions<CommandModuleType.MessageContext>;
-
-export class MessageContextCommandModule extends AbstractCommandModule<CommandModuleType.MessageContext> {
+/** Context menu command targeting a message. */
+export class MessageContextCommandModule extends ContextCommandModule<CommandModuleType.MessageContext> {
     override type: CommandModuleType.MessageContext = CommandModuleType.MessageContext;
-    override moduleType: string = "Command:Context";
 
-    readonly builder: ContextMenuCommandBuilder;
-    override readonly deferReply: MessageContextCommandModuleOptions["deferReply"];
-    readonly registration: NonNullable<MessageContextCommandModuleOptions["registration"]>;
-
-    constructor(options: MessageContextCommandModuleOptions) {
-        const builder =
-            typeof options.builder === "function" ? options.builder(new ContextMenuCommandBuilder()) : options.builder;
-        builder.setType(ApplicationCommandType.Message);
-
-        super({
-            name: builder.name,
-            ...options
-        });
-
-        this.directExecution = new.target === MessageContextCommandModule;
-        this.builder = builder;
-        this.deferReply = options.deferReply;
-        this.registration = { global: true, ...options.registration };
+    constructor(options: ContextCommandModuleOptions<CommandModuleType.MessageContext>) {
+        super(ApplicationCommandType.Message, options);
     }
 }

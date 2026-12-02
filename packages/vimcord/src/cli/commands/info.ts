@@ -85,12 +85,12 @@ export function createInfoCLICommands(): CLICommand[] {
                 const memory = process.memoryUsage();
                 const data = {
                     client: {
-                        application: client.$name,
-                        applicationVersion: client.$version,
+                        application: client.name,
+                        applicationVersion: client.version,
                         discordUser: client.user?.tag ?? null,
                         discordUserId: client.user?.id ?? null,
                         ready: client.isReady(),
-                        environment: client.$devMode ? "development" : "production",
+                        environment: client.devMode ? "development" : "production",
                         uptimeMs: client.uptime,
                         gatewayLatencyMs: client.ws.ping >= 0 ? client.ws.ping : null,
                         shardCount: client.ws.shards.size
@@ -229,13 +229,15 @@ export function createInfoCLICommands(): CLICommand[] {
 
                 const loader = context.logger.commandLoader("Fetching user information", client);
                 try {
-                    const user = await resolveCLIUser(client, query);
                     const guildValues = getCLIFlagValues(context.flags, "guild");
                     if (hasCLIFlag(context.flags, "guild") && !guildValues.length) {
                         throw new Error("--guild requires a guild id or name");
                     }
                     const guildQuery = guildValues.join(" ");
-                    const guild = guildQuery ? await resolveCLIGuild(client, guildQuery) : null;
+                    const [user, guild] = await Promise.all([
+                        resolveCLIUser(client, query),
+                        guildQuery ? resolveCLIGuild(client, guildQuery) : null
+                    ]);
                     const [member, botStaff] = await Promise.all([
                         guild ? guild.members.fetch(user.id).catch(() => null) : null,
                         client.isBotStaff(user.id)

@@ -1,29 +1,25 @@
 import type { Vimcord } from "@/client/Vimcord.js";
+import type { VimcordCLI } from "./VimcordCLI.js";
 
-interface CLIClientController {
-    hasClient(client: Vimcord): boolean;
-    syncClient(client: Vimcord): void;
+let activeCLI: VimcordCLI | undefined;
+
+/** Returns the active process CLI, when one has been initialized. */
+export function getActiveCLI(): VimcordCLI | undefined {
+    return activeCLI;
 }
 
-let activeController: CLIClientController | undefined;
-
-/** Installs the one process-wide controller used to resolve actual CLI participation. */
-export function activateCLIController(controller: CLIClientController): void {
-    if (activeController) throw new Error("The Vimcord CLI has already been initialized");
-    activeController = controller;
+/** Installs the one process-wide CLI instance. */
+export function activateCLIController(cli: VimcordCLI): void {
+    if (activeCLI && activeCLI !== cli) throw new Error("The Vimcord CLI has already been initialized");
+    activeCLI = cli;
 }
 
-/** Releases the controller when its CLI runtime stops. */
-export function deactivateCLIController(controller: CLIClientController): void {
-    if (activeController === controller) activeController = undefined;
-}
-
-/** Re-evaluates a client's opt-in state after creation or configuration changes. */
-export function syncCLIClient(client: Vimcord): void {
-    activeController?.syncClient(client);
+/** Releases the CLI instance when its runtime stops. */
+export function deactivateCLIController(cli: VimcordCLI): void {
+    if (activeCLI === cli) activeCLI = undefined;
 }
 
 /** Returns whether a client is currently attached to the running CLI. */
 export function isCLIEnabledFor(client: Vimcord): boolean {
-    return activeController?.hasClient(client) === true;
+    return activeCLI?.hasClient(client) === true;
 }

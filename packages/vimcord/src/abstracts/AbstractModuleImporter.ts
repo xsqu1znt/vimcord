@@ -1,8 +1,6 @@
 import type { Vimcord } from "@/client/Vimcord.js";
 import type { IndexFn } from "@/types/helpers.js";
 
-import { importModulesFromDir } from "@/utils/import.js";
-
 export type ModuleIndex<T> =
     | {
           key: IndexFn<T>;
@@ -25,27 +23,33 @@ export abstract class AbstractModuleImporter<T extends ImportableModule, K exten
 
     constructor(readonly client: Vimcord) {}
 
-    protected abstract createModuleKey(module: T): string;
+    clear(): void {
+        this.modules.clear();
+        this.reindex();
+    }
 
-    abstract clear(): void;
+    get(id: string): T | undefined {
+        return this.modules.get(id);
+    }
 
-    abstract get(id: string): T | undefined;
-    abstract getAll(): T[];
+    getAll(): T[] {
+        return Array.from(this.modules.values());
+    }
 
-    protected getIndex(index: K, key: string, isArray?: false): T;
+    protected getIndex(index: K, key: string, isArray?: false): T | undefined;
     protected getIndex(index: K, key: string, isArray: true): T[];
-    protected getIndex(index: K, key: string, isArray?: boolean): T | T[] {
+    protected getIndex(index: K, key: string, isArray?: boolean): T | T[] | undefined {
         const idx = this.indexes.get(index);
         if (!idx) {
             throw new Error(`Module index '${index}' does not exist; make sure it's implemented`);
         }
-        if (isArray && !idx?.isArray) {
-            throw new Error(`Module index '${index}' is not an array; use getByIndex(index, key, false)`);
+        if (isArray && !idx.isArray) {
+            throw new Error(`Module index '${index}' is not an array; use getIndex(index, key, false)`);
         }
-        if (!isArray && idx?.isArray) {
-            throw new Error(`Module index '${index}' is an array; use getByIndex(index, key, true)`);
+        if (!isArray && idx.isArray) {
+            throw new Error(`Module index '${index}' is an array; use getIndex(index, key, true)`);
         }
-        return isArray ? ((idx?.map.get(key) ?? []) as T[]) : (idx?.map.get(key) as T);
+        return isArray ? ((idx.map.get(key) ?? []) as T[]) : (idx.map.get(key) as T | undefined);
     }
 
     protected reindex(): void {
@@ -72,33 +76,5 @@ export abstract class AbstractModuleImporter<T extends ImportableModule, K exten
                 }
             }
         }
-    }
-
-    async importFrom(dir: string | string[], suffix: string | string[] | undefined, set = false): Promise<Map<string, T>> {
-        if (set) this.modules.clear();
-
-        const dirs = Array.isArray(dir) ? dir : [dir];
-
-        for (const _dir of dirs) {
-            const results = await importModulesFromDir<{ default: T }>(_dir, suffix);
-
-            for (const result of results) {
-                const module = result.module.default;
-                const key = this.createModuleKey(module);
-                if (this.modules.has(key)) {
-                    throw new Error(`Duplicate module key '${key}' imported from '${result.path}'`);
-                }
-
-                module.inject(this.client);
-                this.modules.set(key, module);
-            }
-
-            this.client.logger.debug(
-                `[ModuleImporter] Imported ${results.length} ${results.length === 1 ? "module" : "modules"} from '${_dir}'`
-            );
-        }
-
-        this.reindex();
-        return this.modules;
     }
 }

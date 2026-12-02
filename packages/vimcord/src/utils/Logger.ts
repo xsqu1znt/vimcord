@@ -22,18 +22,13 @@ export interface ColorScheme {
 
 /** Logger display and verbosity options. */
 export interface LoggerOptions {
-    /** Prefix shown before each normal log entry. */
+    /** Prefix displayed before normal log entries. @default null */
     prefix?: string | null;
     /** Enables diagnostic `debug()` output. @default false */
     verbose?: boolean;
-    /** Controls animated loader rendering. @default "auto" */
-    loaders?: LoaderMode;
-    /** Color overrides. */
+    /** Overrides for the logger palette. @default DEFAULT_COLORS */
     colors?: Partial<ColorScheme>;
 }
-
-/** Controls when loaders use in-place terminal animation. */
-export type LoaderMode = "auto" | "always" | "never";
 
 /** Optional automatic message cycling for a loader. */
 export interface LoaderOptions {
@@ -112,7 +107,10 @@ export function stripAnsi(str: string): string {
 /** Timestamped console logger with colors, optional diagnostics, and live terminal loaders. */
 export class Logger {
     /** Active logger configuration. */
-    readonly options: Required<Omit<LoggerOptions, "colors">> & { colors: ColorScheme };
+    readonly options: Required<Omit<LoggerOptions, "colors">> & {
+        /** Logger colors merged with the default palette. */
+        colors: ColorScheme;
+    };
 
     private static readonly loaderLoggers = new Set<Logger>();
     private static renderInterval: ReturnType<typeof setInterval> | null = null;
@@ -128,7 +126,6 @@ export class Logger {
         this.options = {
             prefix: null,
             verbose: false,
-            loaders: "auto",
             ...options,
             colors: { ...DEFAULT_COLORS, ...options.colors }
         };
@@ -165,12 +162,6 @@ export class Logger {
         return `${this.timestamp()} ${this.formatPrefix()} ${frame} ${loader.message}`;
     }
 
-    private shouldAnimateLoaders(): boolean {
-        if (this.options.loaders === "always") return true;
-        if (this.options.loaders === "never") return false;
-        return process.stdout.isTTY === true;
-    }
-
     private updateLoaderMessages(now = Date.now()): void {
         for (const loader of this.activeLoaders.values()) {
             if (!loader.cycle || now - loader.lastCycleAt < loader.cycleInterval) continue;
@@ -183,14 +174,17 @@ export class Logger {
     private static get animatedLoaderCount(): number {
         let count = 0;
         for (const logger of Logger.loaderLoggers) {
-            count += Array.from(logger.activeLoaders.values()).filter(loader => loader.animated).length;
+            for (const loader of logger.activeLoaders.values()) {
+                if (loader.animated) count++;
+            }
         }
 
         return count;
     }
 
     private static clearLoaderLines(): void {
-        if (Logger.animatedLoaderCount > 0) process.stdout.write(`\x1b[${Logger.animatedLoaderCount}A\x1b[J`);
+        const count = Logger.animatedLoaderCount;
+        if (count > 0) process.stdout.write(`\x1b[${count}A\x1b[J`);
     }
 
     private static renderLoaders(): void {
@@ -201,14 +195,6 @@ export class Logger {
                 if (loader.animated) process.stdout.write(`${logger.formatLoaderLine(loader)}\n`);
             }
         }
-    }
-
-    private clearLoaderLines(): void {
-        Logger.clearLoaderLines();
-    }
-
-    private renderLoaders(): void {
-        Logger.renderLoaders();
     }
 
     private startLoaderRenderer(): void {
@@ -342,7 +328,7 @@ export class Logger {
     loader(message: string, options: LoaderOptions = {}): LoaderHandle {
         const id = this.nextLoaderId++;
         const loader: LoaderEntry = {
-            animated: this.shouldAnimateLoaders(),
+            animated: process.stdout.isTTY === true,
             cycle: options.cycle,
             cycleInterval: options.interval ?? DEFAULT_LOADER_CYCLE_INTERVAL_MS,
             lastCycleAt: Date.now(),
@@ -363,23 +349,23 @@ export class Logger {
             if (stopped) return;
             stopped = true;
 
-            if (loader.animated) this.clearLoaderLines();
+            if (loader.animated) Logger.clearLoaderLines();
             this.activeLoaders.delete(id);
             this.stopLoaderRenderer();
 
             const resolvedMessage = finalMessage ?? loader.message;
             this.writeLoaderResolution(type, resolvedMessage, loader.animated, error);
-            this.renderLoaders();
+            Logger.renderLoaders();
         };
 
         return {
             update: nextMessage => {
                 if (stopped) return;
 
-                if (loader.animated) this.clearLoaderLines();
+                if (loader.animated) Logger.clearLoaderLines();
                 loader.message = nextMessage;
                 loader.lastCycleAt = Date.now();
-                if (loader.animated) this.renderLoaders();
+                if (loader.animated) Logger.renderLoaders();
             },
             stop: finalMessage => finish("stop", finalMessage ?? ""),
             succeed: finalMessage => finish("success", finalMessage),

@@ -1,7 +1,6 @@
 import type {
     AggregateOptions,
     ApplySchemaOptions,
-    ClientSessionOptions,
     CreateOptions,
     DefaultSchemaOptions,
     HydratedDocument,
@@ -15,7 +14,6 @@ import type {
     MongooseUpdateQueryOptions,
     ObtainDocumentType,
     PipelineStage,
-    ProjectionType,
     QueryFilter,
     QueryOptions,
     SchemaDefinition,
@@ -23,10 +21,12 @@ import type {
     UpdateQuery,
     UpdateWithAggregationPipeline
 } from "mongoose";
+import type { MongoosePlugin } from "./MongoosePlugin.js";
 
 import mongoose, { Schema } from "mongoose";
 import { Vimcord } from "vimcord";
-import { MongoosePlugin, PLUGIN_NAME } from "./index.js";
+import { PLUGIN_NAME } from "./constants.js";
+import { DocumentNotFoundError } from "./DocumentNotFoundError.js";
 import { isDuplicateKeyError } from "./isDuplicateKeyError.js";
 import { MongoosePluginError } from "./MongoosePluginError.js";
 import { sessionContext } from "./sessionContext.js";
@@ -70,49 +70,85 @@ type HydDoc<
 
 /** The lean document type a `MongoSchemaBuilder` infers, for naming it as a consumer-facing interface. */
 export type InferDoc<B> = B extends MongoSchemaBuilder<infer Def, infer Opts> ? LeanDoc<Def, Opts> : never;
-/** The hydrated document type a `MongoSchemaBuilder` infers, for typing values returned by `create()` or `{ lean: false }` reads. */
-export type InferHydratedDoc<B> = B extends MongoSchemaBuilder<infer Def, infer Opts> ? HydDoc<Def, Opts> : never;
-/** The document shape accepted by a `MongoSchemaBuilder`'s `create()`, for hand-building literals such as `bulkWrite` operations. */
-export type CreateDocument<B> = B extends MongoSchemaBuilder<infer Def, infer Opts> ? CreateDocInput<Def, Opts> : never;
 
-/** Per-call `lean` wins, then the builder's `leanByDefault`, then lean. */
+// A widened `number` or `boolean` flag could be either mode, so it reads as "unknown".
+type ProjectionMode<Flag> = [Flag] extends [1 | true] ? "include" : [Flag] extends [0 | false] ? "exclude" : "unknown";
+type FieldModes<P> = { [Key in Exclude<keyof P, "_id">]-?: ProjectionMode<P[Key]> }[Exclude<keyof P, "_id">];
+type IdMode<P> = "_id" extends keyof P ? ProjectionMode<P["_id"]> : "default";
+// Only all-inclusion or all-exclusion flags over top-level fields are modeled; any other shape keeps the full document.
+type ApplyProjection<Doc, P, Mode = FieldModes<P>, Id = IdMode<P>> = [Id] extends ["unknown"]
+    ? Doc
+    : [Mode] extends [never]
+      ? Id extends "include"
+          ? Pick<Doc, "_id" & keyof Doc>
+          : Id extends "exclude"
+            ? Omit<Doc, "_id">
+            : Doc
+      : [Mode] extends ["include"]
+        ? Pick<Doc, (Exclude<keyof P, "_id"> | (Id extends "exclude" ? never : "_id")) & keyof Doc>
+        : [Mode] extends ["exclude"]
+          ? Omit<Doc, Exclude<keyof P, "_id"> | (Id extends "exclude" ? "_id" : never)>
+          : Doc;
+/** Narrows a lean document to a literal object projection; string, dotted, operator, and widened projections keep the full document, as does any `populate`, since Mongoose selects populated paths itself. */
+type ProjectedDoc<Doc, QOpts> = "populate" extends keyof QOpts
+    ? Doc
+    : QOpts extends { projection: infer P extends object }
+      ? string extends keyof P
+          ? Doc
+          : [Exclude<keyof P, keyof Doc>] extends [never]
+            ? ApplyProjection<Doc, P>
+            : Doc
+      : Doc;
+/** Reads return lean documents, narrowed by a literal projection, unless the call explicitly requests hydration. */
 type ResolvedDoc<Def, Opts, QOpts> = QOpts extends { lean: false }
     ? HydDoc<Def, Opts>
-    : [QOpts] extends [{ lean: unknown }]
-      ? LeanDoc<Def, Opts>
-      : Opts extends { leanByDefault: false }
-        ? HydDoc<Def, Opts>
-        : LeanDoc<Def, Opts>;
+    : ProjectedDoc<LeanDoc<Def, Opts>, QOpts>;
 
-/** Object projections can explicitly exclude `_id` from either lean or hydrated write results. */
-type ProjectedWriteDoc<Def, Opts, QOpts> = QOpts extends { projection: { _id: 0 | false } }
-    ? Omit<ResolvedDoc<Def, Opts, QOpts>, "_id">
+/** Lean `fetch` results on a cached builder may be the frozen cache entry, so their top-level fields are readonly. */
+type FetchDoc<Def, Opts, QOpts> = Opts extends { cache: object }
+    ? QOpts extends { lean: false }
+        ? HydDoc<Def, Opts>
+        : Readonly<ResolvedDoc<Def, Opts, QOpts>>
     : ResolvedDoc<Def, Opts, QOpts>;
 
-/**
- * `update()` returns `null` when nothing matched. An upsert always yields a document, unless `returnDocument` can be
- * `"before"`: an inserted document had no previous state.
- */
+/** Hydrated write results also drop `_id` for a literal `_id: 0` or `_id: false` projection. */
+type ProjectedWriteDoc<Def, Opts, QOpts> = QOpts extends { lean: false; projection: { _id: 0 | false } }
+    ? Omit<HydDoc<Def, Opts>, "_id">
+    : ResolvedDoc<Def, Opts, QOpts>;
+
+/** `update()` returns `null` when nothing matched. An upsert always yields a document, unless `returnDocument` can be `"before"`: an inserted document had no previous state. */
 type UpdateResult<Def, Opts, QOpts> =
     | ProjectedWriteDoc<Def, Opts, QOpts>
     | (QOpts extends { upsert: true } ? ("before" extends QOpts[keyof QOpts & "returnDocument"] ? null : never) : null);
 
 type BuilderSchema<Def, Opts> = Schema<LeanDoc<Def, Opts>>;
-type BuilderModel<Def, Opts> = Model<LeanDoc<Def, Opts>, {}, {}, {}, HydDoc<Def, Opts>, BuilderSchema<Def, Opts>>;
+type BuilderModel<Def, Opts> = Model<
+    LeanDoc<Def, Opts>,
+    {},
+    {},
+    {},
+    HydDoc<Def, Opts>,
+    BuilderSchema<Def, Opts>,
+    LeanDoc<Def, Opts>
+>;
 type CreateDocInput<Def, Opts> = Parameters<BuilderModel<Def, Opts>["create"]>[0];
 type BulkWriteOperations<Def, Opts> = Parameters<BuilderModel<Def, Opts>["bulkWrite"]>[0];
 type WithSession<Options> = Omit<Options, "session"> & { session?: mongoose.ClientSession | null };
 
-export interface MongoSchemaBuilderOptions extends SchemaOptions {
-    /** Return plain objects instead of hydrated Mongoose documents. @default true */
-    leanByDefault?: boolean;
-    /** Opt-in read cache for full lean documents fetched by a single schema path. */
+// `_id` is always a schema path, and its ObjectId values are valid cache keys.
+type CacheKeyPath<Def> = "_id" | (keyof Def & string) | `${keyof Def & string}.${string}`;
+
+/** Mongoose schema options plus an optional lean-document cache. */
+export interface MongoSchemaBuilderOptions<Key extends string = string> extends SchemaOptions {
+    /** Version key stored on documents, or `false` to omit it. @default false */
+    versionKey?: SchemaOptions["versionKey"];
+    /** Caches lean single-key `fetch()` reads; omit to disable caching. */
     cache?: {
-        /** The schema path to key the cache on. */
-        key: string;
-        /** How long an entry stays valid, in milliseconds. */
+        /** Schema path to key the cache on (for example `_id` or `"guildId"`). */
+        key: Key;
+        /** Entry lifetime in milliseconds. */
         ttl: number;
-        /** Maximum retained documents, evicting the oldest insertion first. @default 1000 */
+        /** Maximum cached documents before evicting the oldest entry. @default 1000 */
         maxEntries?: number;
     };
 }
@@ -160,10 +196,19 @@ function preservesCacheKey(update: unknown, key: string): boolean {
     });
 }
 
-/**
- * Freezes plain objects and arrays in place, leaving class instances such as ObjectId, Date, Decimal128, and Buffer
- * untouched. Freezing those reaches their internal typed arrays and throws.
- */
+function isCacheableOptions(options: Record<string, unknown> | undefined): boolean {
+    if (!options) return true;
+    for (const key in options) {
+        const value = options[key];
+        if (value === undefined) continue;
+        if (key === "lean" && value === true) continue;
+        if (key === "session" && value === null) continue;
+        return false;
+    }
+    return true;
+}
+
+/** Freezes plain objects and arrays in place, leaving class instances such as ObjectId, Date, Decimal128, and Buffer untouched. Freezing those reaches their internal typed arrays and throws. */
 function deepFreeze<T>(value: T): T {
     if (Array.isArray(value)) {
         value.forEach(deepFreeze);
@@ -175,35 +220,32 @@ function deepFreeze<T>(value: T): T {
     return value;
 }
 
-// Cursor boundaries use stored values even when hydrated documents expose transforming getters.
-function getCursorValue(document: object, path: string): unknown {
-    return document instanceof mongoose.Document
-        ? document.get(path, undefined, { getters: false })
-        : Reflect.get(document, path);
-}
-
-// Both `const` modifiers keep literal options like `{ leanByDefault: false }` from widening to `boolean`.
+// Keep literal definitions and options narrow for document inference.
+/** Creates a schema builder while preserving literal field and option inference. */
 export function createMongoSchema<
     const Def extends SchemaDefinition<any>,
-    const Opts extends MongoSchemaBuilderOptions = {}
+    const Opts extends MongoSchemaBuilderOptions<CacheKeyPath<Def>> = {}
 >(collection: string, definition: Def, options?: Opts): MongoSchemaBuilder<Def, Opts> {
     return new MongoSchemaBuilder(collection, definition, options);
 }
 
+/** Wraps an inferred Mongoose schema with lean reads and optional caching. */
 export class MongoSchemaBuilder<
     Def extends SchemaDefinition<any> = SchemaDefinition<any>,
-    Opts extends MongoSchemaBuilderOptions = {}
+    Opts extends MongoSchemaBuilderOptions<CacheKeyPath<Def>> = {}
 > {
-    readonly client: Vimcord | null = null;
-    readonly plugin: MongoosePlugin | null = null;
+    private client: Vimcord | null = null;
+    private plugin: MongoosePlugin | null = null;
 
+    /** MongoDB collection used by this builder. */
     readonly collection: string;
+    /** Mongoose schema configured before the first model access. */
     readonly schema: BuilderSchema<Def, Opts>;
-    model: BuilderModel<Def, Opts> | null = null;
-    private readonly leanByDefault: boolean;
+    private compiledModel: BuilderModel<Def, Opts> | null = null;
     private readonly cacheEntries = new Map<string, { value: unknown; expiresAt: number }>();
     private readonly inFlight = new Map<string, Promise<unknown>>();
     private cacheTimer: ReturnType<typeof setTimeout> | undefined;
+    private cacheKeySetters: boolean | undefined;
 
     constructor(
         collectionName: string,
@@ -211,7 +253,6 @@ export class MongoSchemaBuilder<
         private options: Opts = {} as Opts
     ) {
         this.collection = collectionName;
-        this.leanByDefault = options.leanByDefault ?? true;
         this.schema = MongoSchemaBuilder.createSchema(definition, options);
 
         const cache = options.cache;
@@ -224,21 +265,28 @@ export class MongoSchemaBuilder<
         definition: Def,
         options: Opts
     ): BuilderSchema<Def, Opts> {
-        const { leanByDefault, cache, ...schemaOptions } = options;
+        const { cache, ...schemaOptions } = options;
         const schema = new Schema(definition, { versionKey: false, ...schemaOptions });
         return schema as BuilderSchema<Def, Opts>;
     }
 
+    private readonly handleClientDestroy = (destroyed: Vimcord): void => {
+        if (this.client !== destroyed) return;
+        this.client = null;
+        this.plugin = null;
+        this.compiledModel = null;
+        this.clearCache();
+    };
+
     private getClient(): Vimcord {
-        const client = this.client ?? Vimcord.getInstance();
+        if (this.client) return this.client;
+        const client = Vimcord.getInstance();
         if (!client) {
             throw new MongoosePluginError("Vimcord client does not exist");
         }
 
-        if (!this.client) {
-            // NOTE: We're casting `this` because `client` is readonly
-            (this as { client: Vimcord | null }).client = client;
-        }
+        this.client = client;
+        Vimcord.$events.once("destroy", this.handleClientDestroy);
 
         return client;
     }
@@ -246,39 +294,44 @@ export class MongoSchemaBuilder<
     private getPlugin(): MongoosePlugin {
         const client = this.getClient();
         const plugin = this.plugin ?? client.plugins.get<MongoosePlugin>(PLUGIN_NAME, true);
-        if (!plugin) {
-            throw new MongoosePluginError(`Plugin "${PLUGIN_NAME}" is required, but not installed on the client`);
-        }
-
-        if (!this.plugin) {
-            // Get the MongoosePlugin from the client
-            // NOTE: We're casting `this` because `plugin` is readonly
-            (this as { plugin: MongoosePlugin | null }).plugin = plugin;
-        }
+        this.plugin = plugin;
 
         return plugin;
     }
 
-    private compileModel(): BuilderModel<Def, Opts> {
+    /** Lazily compiled Mongoose model (requires `MongoosePlugin` to be installed). */
+    get model(): BuilderModel<Def, Opts> {
+        if (this.compiledModel) return this.compiledModel;
         const plugin = this.getPlugin();
-
-        if (this.model) return this.model;
+        const logger = this.getClient().logger.plugin;
 
         // Compile model on the plugin's mongoose instance
-        this.model = plugin.mongoose.model<LeanDoc<Def, Opts>, BuilderModel<Def, Opts>>(
+        const model = plugin.mongoose.model<LeanDoc<Def, Opts>, BuilderModel<Def, Opts>>(
             this.collection,
             this.schema,
             this.collection
         );
-        this.getClient().logger.plugin.debug(PLUGIN_NAME, `[${this.collection}] Compiled!`);
+        // Mongoose builds indexes in the background and reports a failure, such as a unique index over duplicates, only here.
+        model.on("index", (error: unknown) => {
+            if (error) logger.error(PLUGIN_NAME, `[${this.collection}] Index build failed`, error);
+        });
+        this.compiledModel = model;
+        logger.debug(PLUGIN_NAME, `[${this.collection}] Compiled!`);
 
-        return this.model;
+        return model;
     }
 
-    private resolveOptions<Options extends object>(options?: Options): Options {
-        if (options && Object.hasOwn(options, "session")) return options;
+    /** Registers an index on this builder's schema. */
+    index(...args: Parameters<BuilderSchema<Def, Opts>["index"]>): this {
+        this.schema.index(...args);
+        return this;
+    }
 
-        const session = sessionContext.getStore();
+    // An explicit session (or `null` to opt out) wins; `session: undefined` still joins the active transaction.
+    private resolveOptions<Options extends object>(options?: Options): Options {
+        if (options && (options as { session?: unknown }).session !== undefined) return options;
+
+        const session = sessionContext.getStore()?.session;
         return (session ? { ...options, session } : (options ?? {})) as Options;
     }
 
@@ -286,25 +339,93 @@ export class MongoSchemaBuilder<
         const cache = this.options.cache;
         if (!cache || !isPlainObject(filter)) return undefined;
 
-        const keys = Reflect.ownKeys(filter);
-        if (keys.length !== 1 || keys[0] !== cache.key) return undefined;
+        let found = false;
+        for (const key in filter) {
+            if (key !== cache.key) return undefined;
+            found = true;
+        }
+        if (!found) return undefined;
 
         const value = filter[cache.key];
         return isCacheKeyValue(value) ? String(value) : undefined;
     }
 
-    private invalidateCache(filter?: QueryFilter<LeanDoc<Def, Opts>>): void {
-        const cacheKey = this.getCacheKey(filter);
-        if (cacheKey === undefined) {
-            this.cacheEntries.clear();
-            this.inFlight.clear();
-            if (this.cacheTimer) clearTimeout(this.cacheTimer);
-            this.cacheTimer = undefined;
+    // Clears one cache key with its pending read, or the whole cache; transactions call it again after settling.
+    private readonly clearCache = (cacheKey?: string): void => {
+        if (cacheKey !== undefined) {
+            this.cacheEntries.delete(cacheKey);
+            this.inFlight.delete(cacheKey);
             return;
         }
 
-        this.cacheEntries.delete(cacheKey);
-        this.inFlight.delete(cacheKey);
+        this.cacheEntries.clear();
+        this.inFlight.clear();
+        if (this.cacheTimer) clearTimeout(this.cacheTimer);
+        this.cacheTimer = undefined;
+    };
+
+    // Driver retries reuse the transaction context, so written keys accumulate across attempts.
+    private recordTransactionWrite(cacheKeys?: readonly string[]): void {
+        const written = sessionContext.getStore()?.writtenCaches;
+        if (!written) return;
+
+        const previous = written.get(this.clearCache);
+        if (!cacheKeys || previous === null) {
+            written.set(this.clearCache, null);
+            return;
+        }
+
+        const keys = previous ?? new Set<string>();
+        for (const cacheKey of cacheKeys) keys.add(cacheKey);
+        written.set(this.clearCache, keys);
+    }
+
+    /** Clears the cache keys a write may have changed, or everything without `cacheKeys`, and records them for an enclosing transaction. */
+    private invalidateCache(cacheKeys?: readonly string[]): void {
+        if (!this.options.cache) return;
+        this.recordTransactionWrite(cacheKeys);
+        if (!cacheKeys) return this.clearCache();
+        for (const cacheKey of cacheKeys) this.clearCache(cacheKey);
+    }
+
+    // Setters (`lowercase`, `trim`, a custom `set`) store a different spelling than the caller wrote; read on the first write, after schema plugins run.
+    private cacheKeyHasSetters(): boolean {
+        const key = this.options.cache?.key;
+        if (this.cacheKeySetters === undefined && key) {
+            const path = this.schema.path(key);
+            this.cacheKeySetters = "setters" in path && Array.isArray(path.setters) && path.setters.length > 0;
+        }
+        return this.cacheKeySetters ?? false;
+    }
+
+    // Misses are never cached, so an insert can only change its own keys; unknown or setter-normalized keys clear everything.
+    // Inserted documents carry generated `_id`s and defaults the raw input lacks, so callers pass them when the write succeeded.
+    private insertedCacheKeys(docs: readonly unknown[]): string[] | undefined {
+        const key = this.options.cache?.key;
+        if (!key || this.cacheKeyHasSetters()) return undefined;
+
+        const cacheKeys: string[] = [];
+        for (const doc of docs) {
+            const value =
+                doc instanceof mongoose.Document
+                    ? doc.get(key)
+                    : key.split(".").reduce<unknown>((v, part) => (isPlainObject(v) ? v[part] : undefined), doc);
+            if (!isCacheKeyValue(value)) return undefined;
+            cacheKeys.push(String(value));
+        }
+        return cacheKeys;
+    }
+
+    // A direct value or `$eq` pins the filter to one cache key; extra predicates only narrow it, but a collation or a setter-normalized key can match other spellings.
+    private pinnedCacheKeys(filter: QueryFilter<LeanDoc<Def, Opts>>, collation: unknown): string[] | undefined {
+        const key = this.options.cache?.key;
+        if (!key || this.cacheKeyHasSetters() || !isPlainObject(filter) || collation || this.options.collation) {
+            return undefined;
+        }
+
+        const condition = filter[key];
+        const value = isPlainObject(condition) ? condition.$eq : condition;
+        return isCacheKeyValue(value) ? [String(value)] : undefined;
     }
 
     private invalidateUpdateCache(
@@ -313,21 +434,16 @@ export class MongoSchemaBuilder<
         options?: { collation?: unknown }
     ): void {
         const key = this.options.cache?.key;
-        const condition = key && isPlainObject(filter) ? filter[key] : undefined;
-        const value = isPlainObject(condition) ? condition.$eq : condition;
-        const targeted =
-            key &&
-            isCacheKeyValue(value) &&
-            !options?.collation &&
-            !this.options.collation &&
-            preservesCacheKey(update, key);
-        this.invalidateCache(targeted ? { [key]: value } : undefined);
+        this.invalidateCache(
+            key && preservesCacheKey(update, key) ? this.pinnedCacheKeys(filter, options?.collation) : undefined
+        );
     }
 
     // One unreferenced timer per builder removes expired one-time keys even when reads stop.
     private scheduleCacheExpiry(): void {
         if (this.cacheTimer || !this.cacheEntries.size) return;
         const first = this.cacheEntries.values().next().value!;
+        if (!Number.isFinite(first.expiresAt)) return;
         this.cacheTimer = setTimeout(
             () => {
                 this.cacheTimer = undefined;
@@ -338,7 +454,8 @@ export class MongoSchemaBuilder<
                 }
                 this.scheduleCacheExpiry();
             },
-            Math.max(1, first.expiresAt - Date.now())
+            // Node fires delays past 2^31 - 1 ms immediately, so a long ttl re-arms the timer instead
+            Math.min(2_147_483_647, Math.max(1, first.expiresAt - Date.now()))
         );
         this.cacheTimer.unref();
     }
@@ -376,176 +493,88 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Starts a new session.
-     * @param options The options for the session
-     */
-    async startSession(options?: ClientSessionOptions): Promise<mongoose.ClientSession> {
-        return await this.getPlugin().startSession(options);
-    }
-
-    /**
-     * Starts and uses a new session.
-     * @param fn The function to use inside of the session
-     * @param options The options for the session
-     */
-    async useSession<T>(fn: (session: mongoose.ClientSession) => Promise<T>, options?: ClientSessionOptions): Promise<T> {
-        return await this.getPlugin().useSession(fn, options);
-    }
-
-    /**
-     * Starts a new transaction.
-     * @param options The options for the transaction
-     */
-    async startTransaction(options?: mongoose.mongo.TransactionOptions): Promise<mongoose.ClientSession> {
-        return await this.getPlugin().startTransaction(options);
-    }
-
-    /**
-     * Starts and uses a new transaction.
-     *
-     * Builder calls inside the callback use this session automatically. Pass `{ session: null }` to run one call
-     * outside it. Await all work started in the callback, because unawaited work keeps the session after the
-     * transaction ends and fails.
-     * @param fn The function to use inside of the transaction
-     * @param options The options for the transaction
-     */
-    async useTransaction<T>(
-        fn: (session: mongoose.ClientSession) => Promise<T>,
-        options?: mongoose.mongo.TransactionOptions
-    ): Promise<T> {
-        try {
-            return await this.getPlugin().useTransaction(fn, options);
-        } finally {
-            this.invalidateCache();
-        }
-    }
-
     // --- CRUD Methods ---
-    /**
-     * Generates a value that is unique for the provided schema path.
-     *
-     * The provided function is called once per attempt. If the generated value already exists on another document at
-     * `path`, the function is called again until a unique value is found or `maxRetries` is reached.
-     *
-     * @example
-     * ```ts
-     * const inviteCode = await Invites.unique("code", () => randomUUID());
-     * ```
-     *
-     * @param path The schema path to check for existing documents with the same value
-     * @param fn The function that generates a candidate value. This should randomize or otherwise change its output
-     * @param maxRetries The number of collision retries allowed after the first attempt
-     *
-     * This checks before the caller writes, so concurrent callers can still choose the same value. Keep a unique index on
-     * `path`; retries reduce collisions but do not prevent them.
-     */
-    async unique<Path extends keyof LeanDoc<Def, Opts> & string>(
-        path: Path,
-        fn: () => LeanDoc<Def, Opts>[Path] | Promise<LeanDoc<Def, Opts>[Path]>,
-        maxRetries: number = 10
-    ): Promise<LeanDoc<Def, Opts>[Path]> {
-        if (maxRetries < 0) {
-            throw new MongoosePluginError(`maxRetries must be greater than or equal to 0`);
-        }
-
-        const model = this.compileModel();
-
-        for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            const value = await fn();
-            const collision = await model
-                .exists({ [path]: value } as QueryFilter<LeanDoc<Def, Opts>>)
-                .setOptions(this.resolveOptions());
-
-            if (!collision) return value;
-
-            if (attempt === maxRetries) {
-                throw new MongoosePluginError(
-                    `Failed to generate a unique value for "${path}" after ${maxRetries} attempt${maxRetries === 1 ? "" : "s"}`
-                );
-            }
-        }
-
-        throw new MongoosePluginError(`Failed to generate a unique value for "${path}"`);
-    }
-
-    /**
-     * Counts the number of documents that match a filter.
-     *
-     * @param filter The filter used to match documents
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Counts matching documents, or uses `estimatedDocumentCount()` when called without a filter. */
     async count(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: WithSession<mongo.CountOptions & MongooseBaseQueryOptions<LeanDoc<Def, Opts>> & mongo.Abortable>
     ): Promise<number> {
-        const model = this.compileModel();
-        return await model.countDocuments(filter).setOptions(this.resolveOptions(options));
+        const model = this.model;
+        const queryOptions = this.resolveOptions(options);
+        const unfiltered = filter === undefined || (isPlainObject(filter) && !Reflect.ownKeys(filter).length);
+        const estimable = Object.entries(queryOptions).every(
+            ([key, value]) =>
+                value === undefined || (key === "session" && value === null) || key === "maxTimeMS" || key === "comment"
+        );
+        if (unfiltered && estimable) return await model.estimatedDocumentCount().setOptions(queryOptions);
+
+        return await model.countDocuments(filter).setOptions(queryOptions);
     }
 
-    /**
-     * Checks whether at least one document exists for a filter.
-     *
-     * @param filter The filter used to match documents
-     */
+    /** Returns whether at least one matching document exists. */
     async exists(filter: QueryFilter<LeanDoc<Def, Opts>>, options?: QueryOptions<LeanDoc<Def, Opts>>): Promise<boolean> {
-        const model = this.compileModel();
-        return !!(await model.exists(filter).setOptions(this.resolveOptions(options)));
+        const model = this.model;
+        const resolvedOptions = this.resolveOptions(options);
+        if (this.options.cache && isCacheableOptions(resolvedOptions as Record<string, unknown>)) {
+            const cacheKey = this.getCacheKey(filter);
+            if (cacheKey !== undefined) {
+                const entry = this.cacheEntries.get(cacheKey);
+                if (entry) {
+                    if (entry.expiresAt > Date.now()) return true;
+                    this.cacheEntries.delete(cacheKey);
+                }
+                const pending = this.inFlight.get(cacheKey);
+                if (pending) return Boolean(await pending);
+            }
+        }
+        return !!(await model.exists(filter).setOptions(resolvedOptions));
     }
 
-    /**
-     * Creates one or more documents.
-     *
-     * This always returns hydrated Mongoose documents because `Model.create` has no lean option.
-     *
-     * @param docs The documents to create
-     * @param options The options to pass to Mongoose
-     */
+    /** Creates one hydrated document with validation and save middleware. */
     async create(doc: CreateDocInput<Def, Opts>, options?: CreateOptions): Promise<HydDoc<Def, Opts>>;
+    /** Creates hydrated documents with validation and save middleware (defaults to `ordered: true` in a session). */
     async create(docs: CreateDocInput<Def, Opts>[], options?: CreateOptions): Promise<HydDoc<Def, Opts>[]>;
     async create(
         docOrDocs: CreateDocInput<Def, Opts> | CreateDocInput<Def, Opts>[],
         options?: CreateOptions
     ): Promise<HydDoc<Def, Opts> | HydDoc<Def, Opts>[]> {
-        const model = this.compileModel();
+        const model = this.model;
         const docs = isDocumentArray(docOrDocs) ? docOrDocs : [docOrDocs];
-        let created: HydDoc<Def, Opts>[];
+        const resolved = this.resolveOptions(options);
+        // Mongoose rejects several documents with a session unless they save in series.
+        const createOptions = resolved.session && resolved.ordered === undefined ? { ...resolved, ordered: true } : resolved;
+        let created: HydDoc<Def, Opts>[] | undefined;
         try {
-            created = await model.create(docs, this.resolveOptions(options));
+            created = await model.create(docs, createOptions);
         } finally {
-            this.invalidateCache();
+            this.invalidateCache(this.insertedCacheKeys(created ?? docs));
         }
 
         return isDocumentArray(docOrDocs) ? created : created[0]!;
     }
 
-    /**
-     * Inserts a batch with Mongoose validation and insertMany middleware, without save middleware.
-     * @param docs Documents to insert
-     * @param options Ordered insertion and session options
-     */
+    /** Inserts multiple documents in one batch, skipping save middleware. */
     async insertMany(
         docs: CreateDocInput<Def, Opts>[],
         options?: Pick<InsertManyOptions, "ordered" | "session" | "limit">
     ): Promise<HydDoc<Def, Opts>[]> {
+        let inserted: HydDoc<Def, Opts>[] | undefined;
         try {
-            return (await this.compileModel().insertMany(docs, this.resolveOptions(options))) as unknown as HydDoc<
-                Def,
-                Opts
-            >[];
+            inserted = (await this.model.insertMany(docs, this.resolveOptions(options))) as unknown as HydDoc<Def, Opts>[];
+            return inserted;
         } finally {
-            this.invalidateCache();
+            this.invalidateCache(this.insertedCacheKeys(inserted ?? docs));
         }
     }
 
-    /**
-     * Generates and creates a document, retrying collisions on a single-field unique index at `path`.
-     * Uses create(), preserving validation and save middleware. Other duplicate indexes and errors propagate.
-     * @param path Indexed schema path
-     * @param doc Document to create
-     * @param fn Candidate generator
-     * @param maxRetries Collision retries after the initial attempt
-     */
+    /** Creates a document with a generated value for `path`, retrying duplicate-key collisions up to `maxRetries` times (default `10`). */
+    async createUnique<Path extends keyof LeanDoc<Def, Opts> & string>(
+        path: Path,
+        doc: Omit<CreateDocInput<Def, Opts>, Path>,
+        fn: () => LeanDoc<Def, Opts>[Path] | Promise<LeanDoc<Def, Opts>[Path]>,
+        maxRetries?: number
+    ): Promise<HydDoc<Def, Opts>>;
+    // TypeScript cannot prove a generic `Omit` plus `path` is the create input, so only callers see the omission.
     async createUnique<Path extends keyof LeanDoc<Def, Opts> & string>(
         path: Path,
         doc: CreateDocInput<Def, Opts>,
@@ -570,16 +599,7 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Updates one document and returns write counts, using updateOne query middleware.
-     *
-     * Pass an aggregation pipeline as `update` to compute the new values from the stored document. Pipeline stages are
-     * not cast to the schema.
-     *
-     * @param filter Document filter
-     * @param update Update object or aggregation pipeline to apply
-     * @param options Update options, including opt-in runValidators
-     */
+    /** Updates one document and returns write counts only; use `update()` to get the document back. */
     async updateOne(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>> | UpdateWithAggregationPipeline,
@@ -587,96 +607,64 @@ export class MongoSchemaBuilder<
     ): Promise<mongo.UpdateResult> {
         const queryOptions = this.resolveOptions(options);
         try {
-            const result = await this.compileModel().updateOne(filter, update, {
+            const result = await this.model.updateOne(filter, update, {
                 ...queryOptions,
                 updatePipeline: Array.isArray(update) || queryOptions.updatePipeline
             } as mongo.UpdateOptions & MongooseUpdateQueryOptions<LeanDoc<Def, Opts>>);
             return result;
         } finally {
-            this.invalidateUpdateCache(filter, update, options);
+            this.invalidateUpdateCache(filter, update, queryOptions);
         }
     }
 
-    /**
-     * Updates the first matching document, or creates it when no document matches.
-     * Object projections with `_id: 0` or `_id: false` also omit `_id` from the inferred return type.
-     *
-     * @param filter The filter used to match the document
-     * @param update The update to apply when a document exists, or create from when it does not
-     * @param options The query options to pass to Mongoose
-     */
+    /** Updates the first matching document, or inserts a new one if none matches, returning the resulting document. */
     async upsert<const Options extends Omit<QueryOptions<LeanDoc<Def, Opts>>, "new" | "returnDocument" | "upsert">>(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>>,
         options?: Options
     ): Promise<ProjectedWriteDoc<Def, Opts, Options>> {
-        const model = this.compileModel();
-        const queryOptions = this.resolveOptions(options);
-        try {
-            // The model shortcut applies projections twice, dropping `_id: 0` from inclusion projections.
-            const result = await model.findOne().findOneAndUpdate(filter, update, {
-                returnDocument: "after",
-                ...queryOptions,
-                upsert: true,
-                lean: queryOptions.lean ?? this.leanByDefault
-            });
-
-            return result as unknown as ProjectedWriteDoc<Def, Opts, Options>;
-        } finally {
-            this.invalidateUpdateCache(filter, update, queryOptions);
-        }
+        return (await this.update(filter, update, {
+            ...options,
+            returnDocument: "after",
+            upsert: true
+        })) as unknown as ProjectedWriteDoc<Def, Opts, Options>;
     }
 
-    /**
-     * Deletes the first document that matches a filter.
-     *
-     * @param filter The filter used to match the document
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Deletes the first matching document. */
     async delete(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         options?: WithSession<mongo.DeleteOptions & MongooseBaseQueryOptions<LeanDoc<Def, Opts>>>
     ): Promise<mongo.DeleteResult> {
-        const model = this.compileModel();
+        const model = this.model;
         try {
             const result = await model.deleteOne(filter).setOptions(this.resolveOptions(options));
             return result;
         } finally {
-            this.invalidateCache(filter);
+            this.invalidateCache(this.pinnedCacheKeys(filter, options?.collation));
         }
     }
 
-    /**
-     * Deletes every document that matches a filter.
-     *
-     * @param filter The filter used to match documents
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Deletes all matching documents. */
     async deleteAll(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         options?: WithSession<mongo.DeleteOptions & MongooseBaseQueryOptions<LeanDoc<Def, Opts>>>
     ): Promise<mongo.DeleteResult> {
-        const model = this.compileModel();
+        const model = this.model;
         try {
             const result = await model.deleteMany(filter).setOptions(this.resolveOptions(options));
             return result;
         } finally {
-            this.invalidateCache();
+            this.invalidateCache(this.pinnedCacheKeys(filter, options?.collation));
         }
     }
 
-    /**
-     * Gets the unique values for a schema path across matching documents.
-     *
-     * @param path The schema path to read distinct values from, including dotted paths
-     * @param filter The filter used to limit documents
-     * @param options The query options to pass to Mongoose
-     */
+    /** Returns unique values for a top-level field across matching documents. */
     async distinct<Path extends keyof LeanDoc<Def, Opts> & string>(
         path: Path,
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: QueryOptions<LeanDoc<Def, Opts>>
     ): Promise<DistinctValue<LeanDoc<Def, Opts>[Path]>[]>;
+    /** Returns unique values for a dotted field path (such as `"profile.imageUrl"`) across matching documents. */
     async distinct<Path extends string>(
         path: Path & DistinctPath<LeanDoc<Def, Opts>, Path>,
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
@@ -687,223 +675,97 @@ export class MongoSchemaBuilder<
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
         options?: QueryOptions<LeanDoc<Def, Opts>>
     ): Promise<unknown[]> {
-        const model = this.compileModel();
+        const model = this.model;
         const values = await model.distinct(path, filter, this.resolveOptions(options));
 
         return values;
     }
 
-    /**
-     * Fetches the first document that matches a filter.
-     *
-     * Queries use `leanByDefault`, which is `true` unless the builder overrides it. Pass `{ lean: false }` for a
-     * hydrated Mongoose document.
-     * Lean reads skip virtuals, getters, defaults, and `toJSON` and `toObject` transforms.
-     * Passing `{ required: true }` throws when no document is found and removes `null` from the return type.
-     *
-     * @param filter The filter used to match the document
-     * @param projection The fields to include or exclude
-     * @param options The query options to pass to Mongoose
-     */
-    async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    /** Fetches the first matching document (lean by default), or `null` when none exists. */
+    async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
-        options?: Options & { required?: false }
-    ): Promise<ResolvedDoc<Def, Opts, Options> | null>;
-    async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
-        filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
-        options?: Options & { required: true }
-    ): Promise<ResolvedDoc<Def, Opts, Options>>;
-    async fetch<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
-        filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options & {
-            /**
-             * Throws when no document is found and removes `null` from the return type
-             * @default false
-             */
+            /** Throw `DocumentNotFoundError` instead of returning `null`. @default false */
+            required?: false;
+        }
+    ): Promise<FetchDoc<Def, Opts, Options> | null>;
+    /** Fetches the first matching document (lean by default), throwing `DocumentNotFoundError` when none exists. */
+    async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+        filter?: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options & {
+            /** Throw `DocumentNotFoundError` when no document matches. */
+            required: true;
+        }
+    ): Promise<FetchDoc<Def, Opts, Options>>;
+    async fetch<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+        filter?: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options & {
             required?: boolean;
         }
-    ): Promise<ResolvedDoc<Def, Opts, Options> | null> {
-        const model = this.compileModel();
-        const { required = false, ...queryOptions } = (options ?? {}) as QueryOptions<LeanDoc<Def, Opts>> & {
-            required?: boolean;
-        };
-        const resolvedOptions = this.resolveOptions(queryOptions);
-        const lean = resolvedOptions.lean ?? this.leanByDefault;
+    ): Promise<FetchDoc<Def, Opts, Options> | null> {
+        const model = this.model;
         const cache = this.options.cache;
+        const required = options?.required === true;
+        let queryOptions: QueryOptions<LeanDoc<Def, Opts>> | undefined = options;
+        if (options && Object.hasOwn(options, "required")) {
+            const { required: _required, ...rest } = options as QueryOptions<LeanDoc<Def, Opts>> & {
+                required?: boolean;
+            };
+            queryOptions = rest;
+        }
+        const resolvedOptions = this.resolveOptions(queryOptions);
+        const lean = resolvedOptions.lean ?? true;
         const cacheKey =
-            cache &&
-            projection === undefined &&
-            lean === true &&
-            Object.entries(resolvedOptions).every(
-                ([key, value]) =>
-                    value === undefined || (key === "lean" && value === true) || (key === "session" && value === null)
-            )
+            cache && lean === true && isCacheableOptions(resolvedOptions as Record<string, unknown>)
                 ? this.getCacheKey(filter)
                 : undefined;
+        const findOptions = options || resolvedOptions.session ? { ...resolvedOptions, lean } : { lean: true };
 
         const result =
             cacheKey === undefined || !cache
-                ? await model.findOne(filter, projection, { ...resolvedOptions, lean })
-                : await this.readCached(cacheKey, cache.ttl, () =>
-                      model.findOne(filter, null, { ...resolvedOptions, lean }).exec()
-                  );
-        if (required && !result) throw new MongoosePluginError(`Document not found`);
+                ? await model.findOne(filter, null, findOptions)
+                : await this.readCached(cacheKey, cache.ttl, () => model.findOne(filter, null, findOptions).exec());
+        if (required && !result) throw new DocumentNotFoundError(this.collection, filter);
 
-        return result as ResolvedDoc<Def, Opts, Options> | null;
+        return result as FetchDoc<Def, Opts, Options> | null;
     }
 
-    /**
-     * Fetches every document that matches a filter.
-     *
-     * Queries use `leanByDefault`, which is `true` unless the builder overrides it. Pass `{ lean: false }` for
-     * hydrated Mongoose documents.
-     * Lean reads skip virtuals, getters, defaults, and `toJSON` and `toObject` transforms.
-     *
-     * @param filter The filter used to match documents
-     * @param projection The fields to include or exclude
-     * @param options The query options to pass to Mongoose
-     */
-    async fetchAll<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    /** Fetches all matching documents (lean by default). */
+    async fetchAll<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
         options?: Options
     ): Promise<ResolvedDoc<Def, Opts, Options>[]> {
-        const model = this.compileModel();
+        const model = this.model;
         const queryOptions = this.resolveOptions(options);
-        const results = await model.find(filter, projection, {
+        const results = await model.find(filter, null, {
             ...queryOptions,
-            lean: queryOptions.lean ?? this.leanByDefault
+            lean: queryOptions.lean ?? true
         });
 
         return results as ResolvedDoc<Def, Opts, Options>[];
     }
 
-    /**
-     * Fetches one page of matching documents and the pagination details.
-     *
-     * Page numbers start at `1`. Deep pages are slower because MongoDB scans skipped documents for offset pagination.
-     *
-     * @param filter The filter used to match documents
-     * @param projection The fields to include or exclude
-     * @param options The query options, page number, and page size
-     */
-    async paginate<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+    /** Fetches the latest matching document (sorted by `createdAt` descending by default), or `null` when none exists. */
+    async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter?: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
-        options?: Options & { page?: number; limit?: number }
-    ): Promise<{
-        docs: ResolvedDoc<Def, Opts, Options>[];
-        total: number;
-        page: number;
-        pages: number;
-        hasPrev: boolean;
-        hasNext: boolean;
-    }> {
-        const model = this.compileModel();
-        const {
-            page: requestedPage = 1,
-            limit = 10,
-            skip: _skip,
-            ...queryOptions
-        } = (options ?? {}) as Options & {
-            page?: number;
-            limit?: number;
-        };
-        const page = Math.max(1, requestedPage);
-        const resolvedOptions = this.resolveOptions(queryOptions);
-        const count = model.countDocuments(filter);
-
-        if (Object.hasOwn(resolvedOptions, "session")) {
-            count.session(resolvedOptions.session ?? null);
-        }
-
-        const [total, docs] = await Promise.all([
-            count,
-            model.find(filter, projection, {
-                ...resolvedOptions,
-                lean: resolvedOptions.lean ?? this.leanByDefault,
-                skip: (page - 1) * limit,
-                limit
-            })
-        ]);
-        const pages = Math.ceil(total / limit);
-
-        return {
-            docs: docs as ResolvedDoc<Def, Opts, Options>[],
-            total,
-            page,
-            pages,
-            hasPrev: page > 1,
-            hasNext: page < pages
-        };
-    }
-
-    /**
-     * Fetches limit + 1 documents without counting or skipping. Index `{ [path]: direction, _id: direction }`
-     * when using a path other than `_id`; the `_id` tie-breaker makes equal values stable.
-     * @param filter Document filter
-     * @param options Page size, ordering and the previous nextCursor; lean/session options
-     */
-    async paginateCursor<Options extends Pick<QueryOptions<LeanDoc<Def, Opts>>, "lean" | "session">>(
-        filter: QueryFilter<LeanDoc<Def, Opts>> = {},
         options?: Options & {
-            limit?: number;
-            path?: keyof LeanDoc<Def, Opts> & string;
-            direction?: 1 | -1;
-            after?: { value: unknown; id: mongoose.Types.ObjectId };
+            /** Throw `DocumentNotFoundError` instead of returning `null`. @default false */
+            required?: false;
         }
-    ): Promise<{
-        docs: ResolvedDoc<Def, Opts, Options>[];
-        hasNext: boolean;
-        nextCursor: { value: unknown; id: mongoose.Types.ObjectId } | null;
-    }> {
-        const { limit = 10, path = "_id", direction = 1, after, ...queryOptions } = options ?? {};
-        if (!Number.isInteger(limit) || limit < 1) throw new MongoosePluginError("limit must be a positive integer");
-        const op = direction === 1 ? "$gt" : "$lt";
-        const boundary = after
-            ? path === "_id"
-                ? { _id: { [op]: after.id } }
-                : {
-                      $or: [{ [path]: { [op]: after.value } }, { [path]: after.value, _id: { [op]: after.id } }]
-                  }
-            : undefined;
-        const resolvedOptions = this.resolveOptions(queryOptions) as QueryOptions<LeanDoc<Def, Opts>>;
-        const rows = await this.compileModel().find(boundary ? { $and: [filter, boundary] } : filter, null, {
-            ...resolvedOptions,
-            lean: resolvedOptions.lean ?? this.leanByDefault,
-            sort: path === "_id" ? { _id: direction } : { [path]: direction, _id: direction },
-            limit: limit + 1
-        });
-        const hasNext = rows.length > limit;
-        const docs = rows.slice(0, limit);
-        const last = docs.at(-1);
-        return {
-            docs: docs as unknown as ResolvedDoc<Def, Opts, Options>[],
-            hasNext,
-            nextCursor:
-                hasNext && last
-                    ? { value: getCursorValue(last, path), id: getCursorValue(last, "_id") as mongoose.Types.ObjectId }
-                    : null
-        };
-    }
-
-    /**
-     * Fetches the latest document that matches a filter.
-     *
-     * Queries use `leanByDefault`, which is `true` unless the builder overrides it. Pass `{ lean: false }` for a
-     * hydrated Mongoose document.
-     *
-     * @param filter The filter used to match the document
-     * @param projection The fields to include or exclude
-     * @param options The query options to pass to Mongoose
-     */
-    async fetchLatest<Options extends QueryOptions<LeanDoc<Def, Opts>>>(
-        filter: QueryFilter<LeanDoc<Def, Opts>>,
-        projection?: ProjectionType<LeanDoc<Def, Opts>>,
-        options?: Options
+    ): Promise<ResolvedDoc<Def, Opts, Options> | null>;
+    /** Fetches the latest matching document (sorted by `createdAt` descending by default), throwing `DocumentNotFoundError` when none exists. */
+    async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+        filter?: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options & {
+            /** Throw `DocumentNotFoundError` when no document matches. */
+            required: true;
+        }
+    ): Promise<ResolvedDoc<Def, Opts, Options>>;
+    async fetchLatest<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
+        filter?: QueryFilter<LeanDoc<Def, Opts>>,
+        options?: Options & {
+            required?: boolean;
+        }
     ): Promise<ResolvedDoc<Def, Opts, Options> | null> {
         if (!options?.sort && !this.schema.path("createdAt")) {
             throw new MongoosePluginError(
@@ -911,44 +773,34 @@ export class MongoSchemaBuilder<
             );
         }
 
-        const model = this.compileModel();
-        const queryOptions = this.resolveOptions(options);
-        const result = await model.findOne(filter, projection, {
+        const model = this.model;
+        const { required = false, ...rawOptions } = (options ?? {}) as QueryOptions<LeanDoc<Def, Opts>> & {
+            required?: boolean;
+        };
+        const queryOptions = this.resolveOptions(rawOptions);
+        const result = await model.findOne(filter, null, {
             ...queryOptions,
-            lean: queryOptions.lean ?? this.leanByDefault,
+            lean: queryOptions.lean ?? true,
             sort: queryOptions.sort ?? { createdAt: -1 }
         });
+        if (required && !result) throw new DocumentNotFoundError(this.collection, filter);
 
         return result as ResolvedDoc<Def, Opts, Options> | null;
     }
 
-    /**
-     * Updates the first document that matches a filter and returns the updated document.
-     *
-     * Pass an aggregation pipeline as `update` to compute the new values from the stored document in one atomic
-     * operation. Pipeline stages are not cast to the schema.
-     * Pass `{ returnDocument: "before" }` to get the document as it was before the update. With `upsert`, that is `null`
-     * when the document was inserted.
-     * Queries use `leanByDefault`, which is `true` unless the builder overrides it. Pass `{ lean: false }` for a
-     * hydrated Mongoose document.
-     * Object projections with `_id: 0` or `_id: false` also omit `_id` from the inferred return type.
-     *
-     * @param filter The filter used to match the document
-     * @param update The update object or aggregation pipeline to apply
-     * @param options The query options to pass to Mongoose
-     */
+    /** Updates one document and returns the updated document (lean by default), or `null` when nothing matched. */
     async update<const Options extends QueryOptions<LeanDoc<Def, Opts>>>(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>> | UpdateWithAggregationPipeline,
         options?: Options
     ): Promise<UpdateResult<Def, Opts, Options>> {
-        const model = this.compileModel();
+        const model = this.model;
         const queryOptions = this.resolveOptions(options);
         try {
             // The model shortcut applies projections twice, dropping `_id: 0` from inclusion projections.
             const result = await model.findOne().findOneAndUpdate(filter, update, {
                 ...queryOptions,
-                lean: queryOptions.lean ?? this.leanByDefault,
+                lean: queryOptions.lean ?? true,
                 returnDocument: queryOptions.returnDocument ?? "after",
                 updatePipeline: Array.isArray(update) || queryOptions.updatePipeline
             });
@@ -959,22 +811,13 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Updates every document that matches a filter.
-     *
-     * Pass an aggregation pipeline as `update` to compute the new values from each stored document. Pipeline stages
-     * are not cast to the schema.
-     *
-     * @param filter The filter used to match documents
-     * @param update The update object or aggregation pipeline to apply
-     * @param options The options to pass to MongoDB and Mongoose
-     */
+    /** Updates all matching documents. */
     async updateAll(
         filter: QueryFilter<LeanDoc<Def, Opts>>,
         update: UpdateQuery<LeanDoc<Def, Opts>> | UpdateWithAggregationPipeline,
         options?: WithSession<mongo.UpdateOptions & MongooseUpdateQueryOptions<LeanDoc<Def, Opts>>>
     ): Promise<mongo.UpdateResult> {
-        const model = this.compileModel();
+        const model = this.model;
         const queryOptions = this.resolveOptions(options);
         try {
             const result = await model.updateMany(filter, update, {
@@ -983,18 +826,13 @@ export class MongoSchemaBuilder<
             } as mongo.UpdateOptions & MongooseUpdateQueryOptions<LeanDoc<Def, Opts>>);
             return result;
         } finally {
-            this.invalidateUpdateCache(filter, update, options);
+            this.invalidateUpdateCache(filter, update, queryOptions);
         }
     }
 
-    /**
-     * Runs an aggregation pipeline against the collection.
-     *
-     * @param pipeline The aggregation pipeline stages to run
-     * @param options The aggregation options to pass to Mongoose
-     */
+    /** Runs an aggregation pipeline against the collection. */
     async aggregate<Result = unknown>(pipeline: PipelineStage[], options?: AggregateOptions): Promise<Result[]> {
-        const model = this.compileModel();
+        const model = this.model;
         const writes = pipeline.some(stage => "$out" in stage || "$merge" in stage);
         try {
             return await model.aggregate<Result>(pipeline, this.resolveOptions(options));
@@ -1003,17 +841,12 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Runs multiple write operations in a single MongoDB command.
-     *
-     * @param ops The write operations to run
-     * @param options The bulk write options to pass to Mongoose
-     */
+    /** Runs multiple write operations in a single bulk command. */
     async bulkWrite(
         ops: BulkWriteOperations<Def, Opts>,
         options?: WithSession<MongooseBulkWriteOptions>
     ): Promise<mongo.BulkWriteResult> {
-        const model = this.compileModel();
+        const model = this.model;
         try {
             return await model.bulkWrite(ops, this.resolveOptions(options) as MongooseBulkWriteOptions);
         } finally {
@@ -1021,17 +854,12 @@ export class MongoSchemaBuilder<
         }
     }
 
-    /**
-     * Saves multiple hydrated documents in a single bulk write.
-     *
-     * @param docs The hydrated documents to save
-     * @param options The bulk write options to pass to Mongoose
-     */
+    /** Saves multiple hydrated documents in a single bulk write. */
     async bulkSave(
         docs: HydDoc<Def, Opts>[],
         options?: WithSession<MongooseBulkSaveOptions>
     ): Promise<mongo.BulkWriteResult> {
-        const model = this.compileModel();
+        const model = this.model;
         try {
             return await model.bulkSave(docs, this.resolveOptions(options) as MongooseBulkSaveOptions);
         } finally {

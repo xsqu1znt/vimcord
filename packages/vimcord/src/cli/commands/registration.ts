@@ -2,14 +2,9 @@ import type { CommandFilter } from "@/client/managers/BaseCommandManager.js";
 import type { Vimcord } from "@/client/Vimcord.js";
 import type { CLICommand, CLICommandContext } from "../types.js";
 
+import { matchesEnvironment } from "@/abstracts/AbstractModule.js";
 import { getCLIFlagValues, hasCLIFlag } from "../parser.js";
-import { requireCLIClient, resolveCLIGuild } from "./helpers.js";
-
-function rejectUnknownFlags(context: CLICommandContext, allowed: readonly string[]): void {
-    const unknown = Array.from(context.flags.keys()).filter(flag => !allowed.includes(flag));
-    if (unknown.length)
-        throw new Error(`Unknown flag${unknown.length === 1 ? "" : "s"}: ${unknown.map(flag => `--${flag}`).join(", ")}`);
-}
+import { rejectUnknownFlags, requireCLIClient, resolveCLIGuild } from "./helpers.js";
 
 function readCommandFilter(context: CLICommandContext): CommandFilter {
     const names = getCLIFlagValues(context.flags, "names").flatMap(value =>
@@ -59,7 +54,8 @@ function readScope(context: CLICommandContext, commandName: "register" | "unregi
 function createRegisterCommand(): CLICommand {
     return {
         name: "register",
-        description: "Pushes loaded application commands globally or to explicit guild targets.",
+        description:
+            "Pushes loaded application commands globally or to explicit guild targets. Without a filter, remote commands no loaded module matches are removed from that scope.",
         usage: "/register <global|guild> [guilds...|all] [--names ...] [--category ...] [--tag ...]",
         execute: async context => {
             rejectUnknownFlags(context, ["names", "category", "tag"]);
@@ -68,12 +64,17 @@ function createRegisterCommand(): CLICommand {
             const filter = readCommandFilter(context);
             const manager = client.modules.commands;
 
+            const isFiltered = Boolean(filter.names?.length || filter.category || filter.tag);
+            const isActive = (command: { enabled: boolean; environment: "development" | "production" | "both" }): boolean =>
+                command.enabled && matchesEnvironment(command.environment, client.devMode);
+
             if (scope === "global") {
                 if (context.args.length > 1) throw new Error("Global registration does not accept guild targets");
                 const commandCount = manager
                     .getAllAppCommands(filter)
-                    .filter(command => command.registration.global !== false).length;
-                if (!commandCount) throw new Error("No matching globally enabled application commands are loaded");
+                    .filter(command => command.registration.global && isActive(command)).length;
+                if (!commandCount && isFiltered)
+                    throw new Error("No matching globally enabled application commands are loaded");
 
                 const loader = context.logger.commandLoader("Registering global application commands", client);
                 try {
@@ -90,7 +91,7 @@ function createRegisterCommand(): CLICommand {
             }
 
             const guildIds = await resolveGuildIds(client, context.args.slice(1));
-            const commandCount = manager.getAllAppCommands(filter).length;
+            const commandCount = manager.getAllAppCommands(filter).filter(isActive).length;
             if (!commandCount) throw new Error("No matching application commands are loaded");
 
             const loader = context.logger.commandLoader(
@@ -119,12 +120,6 @@ function createUnregisterCommand(): CLICommand {
         description: "Removes every remote application command from a global or guild scope.",
         usage: "/unregister <global|guild> [guilds...|all] --confirm",
         execute: async context => {
-            rejectUnknownFlags(context, ["confirm"]);
-            if (getCLIFlagValues(context.flags, "confirm").length) {
-                throw new Error("--confirm does not accept a value");
-            }
-            const client = requireCLIClient(context);
-            const scope = readScope(context, "unregister");
             if (
                 hasCLIFlag(context.flags, "names") ||
                 hasCLIFlag(context.flags, "category") ||
@@ -132,6 +127,12 @@ function createUnregisterCommand(): CLICommand {
             ) {
                 throw new Error("Selective unregistering is not supported; the selected remote scope is cleared completely");
             }
+            rejectUnknownFlags(context, ["confirm"]);
+            if (getCLIFlagValues(context.flags, "confirm").length) {
+                throw new Error("--confirm does not accept a value");
+            }
+            const client = requireCLIClient(context);
+            const scope = readScope(context, "unregister");
 
             const guildIds = scope === "guild" ? await resolveGuildIds(client, context.args.slice(1)) : [];
             if (scope === "global" && context.args.length > 1) {

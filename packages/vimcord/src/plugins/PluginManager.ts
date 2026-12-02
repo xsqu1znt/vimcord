@@ -6,15 +6,31 @@ import { PluginError } from "@/errors/PluginError.js";
 
 export class PluginManager {
     private plugins: Map<string, VimcordPlugin> = new Map();
+    private readonly loadOrder: readonly VimcordPlugin[];
     /** Manager-owned installation state. Plugins never expose or mutate this themselves. */
     private readonly installedNames = new Set<string>();
     private readonly healthProbes = new Map<string, Map<string, HealthProbe>>();
 
-    constructor(private client: Vimcord) {}
+    constructor(
+        private client: Vimcord,
+        plugins: readonly VimcordPlugin[] = []
+    ) {
+        for (const plugin of plugins) {
+            if (this.plugins.has(plugin.name)) throw new PluginError(`Plugin '${plugin.name}' is already registered`);
+            this.plugins.set(plugin.name, plugin);
+        }
 
+        // Surface missing dependencies and cycles when the client is created, not at login.
+        this.loadOrder = this.resolveLoadOrder();
+    }
+
+    /**
+     * Installs every plugin in dependency order.
+     * @internal `login()` calls this.
+     */
     async load(): Promise<void> {
         let installedCount = 0;
-        for (const plugin of this.resolveLoadOrder()) {
+        for (const plugin of this.loadOrder) {
             if (this.installedNames.has(plugin.name)) continue;
 
             const context = this.createPluginContext(plugin.name);
@@ -45,39 +61,32 @@ export class PluginManager {
         }
     }
 
-    /** Uninstalls every installed plugin in reverse dependency order and clears the registry. */
+    /**
+     * Runs each plugin's `onPluginsInstalled` step in dependency order.
+     * @internal `login()` calls this after `load()`.
+     */
+    async runInstalledStep(): Promise<void> {
+        for (const plugin of this.loadOrder) {
+            await plugin.onPluginsInstalled?.(this.createPluginContext(plugin.name));
+        }
+    }
+
+    /** Uninstalls all installed plugins in reverse dependency order without unregistering them. */
     async unload(): Promise<void> {
         const errors: unknown[] = [];
-        for (const plugin of this.resolveLoadOrder().reverse()) {
-            if (this.installedNames.has(plugin.name)) {
-                try {
-                    await plugin.uninstall?.();
-                } catch (error) {
-                    errors.push(error);
-                } finally {
-                    this.installedNames.delete(plugin.name);
-                    this.healthProbes.delete(plugin.name);
-                }
+        for (const plugin of [...this.loadOrder].reverse()) {
+            if (!this.installedNames.has(plugin.name)) continue;
+            try {
+                await plugin.uninstall?.();
+            } catch (error) {
+                errors.push(error);
+            } finally {
+                this.installedNames.delete(plugin.name);
+                this.healthProbes.delete(plugin.name);
             }
-            this.plugins.delete(plugin.name);
         }
 
         if (errors.length) throw new AggregateError(errors, "Failed to unload one or more plugins");
-    }
-
-    use(plugin: VimcordPlugin): void {
-        if (this.plugins.has(plugin.name)) throw new PluginError(`Plugin '${plugin.name}' is already registered`);
-
-        // Check deps
-        if (plugin.dependencies) {
-            for (const dep of plugin.dependencies) {
-                if (!this.plugins.has(dep)) {
-                    throw new PluginError(`Plugin '${plugin.name}' depends on '${dep}', but it is not registered`);
-                }
-            }
-        }
-
-        this.plugins.set(plugin.name, plugin);
     }
 
     get<T extends VimcordPlugin>(name: string): T | undefined;
@@ -86,7 +95,7 @@ export class PluginManager {
     get<T extends VimcordPlugin>(name: string, installed?: boolean): T | undefined {
         const plugin = this.plugins.get(name) as T | undefined;
         if (installed && !this.isInstalled(name)) {
-            throw new PluginError(`Plugin '${name}' is not installed on '${this.client.$name}'`);
+            throw new PluginError(`Plugin '${name}' is not installed on '${this.client.name}'`);
         }
 
         return plugin;

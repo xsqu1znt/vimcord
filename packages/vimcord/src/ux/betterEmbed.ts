@@ -1,53 +1,72 @@
-import type { APIEmbed, APIEmbedField, Client, ColorResolvable, Message, TextBasedChannel } from "discord.js";
-import type { DynaSendOptions, InteractionResolveable, RequiredDynaSendOptions, SendHandler } from "./dynaSend.js";
+import type { APIEmbed, APIEmbedField, ColorResolvable, Message } from "discord.js";
+import type {
+    DynaSendOptions,
+    InteractionBasedSendHandler,
+    MessageReturningSendOptions,
+    MessageSendHandler,
+    RequiredDynaSendOptions,
+    SendHandler,
+    SentMessage,
+    TriggeredMessage
+} from "./dynaSend.js";
 
-import { GuildMember, resolveColor, User } from "discord.js";
+import { resolveColor } from "discord.js";
 import { dynaSend } from "./dynaSend.js";
-import { resolveGlobalEmbedColor } from "./uxConfig.js";
+import { joinLines } from "./shared.js";
+import { resolveEmbedColor, resolveUxColor } from "./uxConfig.js";
 
-export interface BetterEmbedContext {
-    client?: Client | null;
-    interaction?: InteractionResolveable | null;
-    channel?: TextBasedChannel | null;
-    message?: Message | null;
-    user?: GuildMember | User | null;
-}
-
+/** Embed author text with an optional icon and link. */
 export interface BetterEmbedAuthor {
+    /** Author name. */
     text: string;
-    icon?: string | boolean | null;
+    /** Icon URL, or `null` to omit. */
+    icon?: string | null;
+    /** URL opened when the author name is clicked. */
     hyperlink?: string | null;
 }
 
+/** Embed title text with an optional link. */
 export interface BetterEmbedTitle {
+    /** Title text. */
     text: string;
+    /** URL opened when the title is clicked. */
     hyperlink?: string | null;
 }
 
+/** Embed footer text with an optional icon. */
 export interface BetterEmbedFooter {
+    /** Footer text. */
     text: string;
-    icon?: string | boolean | null;
+    /** Icon URL, or `null` to omit. */
+    icon?: string | null;
 }
 
 /** A description line or a falsey conditional value that should be omitted. */
 export type BetterEmbedDescriptionLine = string | false | 0 | 0n | null | undefined;
 
+/** Embed content and appearance passed to BetterEmbed. */
 export interface BetterEmbedData {
-    context?: BetterEmbedContext | null;
+    /** Author text or author appearance; null clears it. @default null */
     author?: string | BetterEmbedAuthor | null;
+    /** Title text or linked title; null clears it. @default null */
     title?: string | BetterEmbedTitle | null;
+    /** Thumbnail image URL; null clears it. @default null */
     thumbnailUrl?: string | null;
+    /** Description text or conditional lines joined with newlines. @default null */
     description?: string | BetterEmbedDescriptionLine[] | null;
+    /** Main image URL; null clears it. @default null */
     imageUrl?: string | null;
+    /** Footer text or footer appearance; null clears it. @default null */
     footer?: string | BetterEmbedFooter | null;
+    /** Embed fields; null and undefined entries are skipped. @default [] */
     fields?: (APIEmbedField | null | undefined)[];
+    /** Fixed color, random pool, or null for no color. @default UX config's environment embed color */
     color?: ColorResolvable | ColorResolvable[] | null;
+    /** Timestamp to display; true uses serialization time. @default null */
     timestamp?: number | boolean | Date | null;
-    acf?: boolean;
 }
 
 interface BetterEmbedState {
-    context: BetterEmbedContext | null;
     author: string | BetterEmbedAuthor | null;
     title: string | BetterEmbedTitle | null;
     thumbnailUrl: string | null;
@@ -57,102 +76,27 @@ interface BetterEmbedState {
     fields: (APIEmbedField | null | undefined)[];
     color: ColorResolvable | ColorResolvable[] | null;
     timestamp: number | boolean | Date | null;
-    acf: boolean;
-}
-
-interface FormattingContext {
-    user: User | null;
-    member: GuildMember | null;
-    client: Client | null;
-    now: Date;
-    substitutions: Map<string, string | undefined>;
-}
-
-const TEXT_TOKENS = [
-    "USER",
-    "USER_NAME",
-    "USER_AVATAR",
-    "DISPLAY_NAME",
-    "BOT_AVATAR",
-    "INVIS",
-    "YEAR",
-    "MONTH",
-    "DAY",
-    "year",
-    "month",
-    "day"
-] as const;
-const TOKEN_MATCHER = /(?<!\\)\$(USER|USER_NAME|USER_AVATAR|DISPLAY_NAME|BOT_AVATAR|INVIS|YEAR|MONTH|DAY|year|month|day)\b/g;
-
-function resolveToken(context: FormattingContext, token: string): string | undefined {
-    if (context.substitutions.has(token)) return context.substitutions.get(token);
-    let value: string | undefined;
-    switch (token) {
-        case "USER":
-            value = context.user?.toString();
-            break;
-        case "USER_NAME":
-            value = context.user?.username;
-            break;
-        case "USER_AVATAR":
-            value = context.user?.displayAvatarURL();
-            break;
-        case "DISPLAY_NAME":
-            value = context.member?.displayName;
-            break;
-        case "BOT_AVATAR":
-            value = context.client?.user?.displayAvatarURL();
-            break;
-        case "INVIS":
-            value = "\u200B";
-            break;
-        case "YEAR":
-            value = String(context.now.getFullYear());
-            break;
-        case "year":
-            value = resolveToken(context, "YEAR")!.slice(-2);
-            break;
-        case "MONTH":
-        case "month":
-            value = String(context.now.getMonth() + 1).padStart(2, "0");
-            break;
-        case "DAY":
-        case "day":
-            value = String(context.now.getDate()).padStart(2, "0");
-            break;
-    }
-    context.substitutions.set(token, value);
-    return value;
 }
 
 function isEmbedField(field: APIEmbedField | null | undefined): field is APIEmbedField {
     return Boolean(field);
 }
 
-function normalizeAuthor(author: string | BetterEmbedAuthor | null): BetterEmbedAuthor | null {
-    return typeof author === "string" ? { text: author } : author;
-}
-
-function normalizeTitle(title: string | BetterEmbedTitle | null): BetterEmbedTitle | null {
-    return typeof title === "string" ? { text: title } : title;
-}
-
-function normalizeFooter(footer: string | BetterEmbedFooter | null): BetterEmbedFooter | null {
-    return typeof footer === "string" ? { text: footer } : footer;
+function normalizeTextBlock<T extends { text: string }>(value: string | T | null): T | null {
+    return typeof value === "string" ? ({ text: value } as T) : value;
 }
 
 function normalizeDescription(description: BetterEmbedState["description"]): string | null {
-    // Keep empty strings as intentional blank lines while removing conditional falsey values.
-    if (Array.isArray(description)) return description.filter(line => typeof line === "string").join("\n") || null;
+    if (Array.isArray(description)) return joinLines(description) || null;
     return description;
 }
 
+/** Builds embeds with conditional description lines and shared colors. */
 export class BetterEmbed {
     private data: BetterEmbedState;
 
     constructor(data: BetterEmbedData = {}) {
         this.data = {
-            context: data.context ?? null,
             author: data.author ?? null,
             title: data.title ?? null,
             thumbnailUrl: data.thumbnailUrl ?? null,
@@ -160,54 +104,48 @@ export class BetterEmbed {
             imageUrl: data.imageUrl ?? null,
             footer: data.footer ?? null,
             fields: data.fields ?? [],
-            color: data.color === undefined ? resolveGlobalEmbedColor() : data.color,
-            timestamp: data.timestamp ?? null,
-            acf: data.acf ?? true
+            color: data.color === undefined ? resolveEmbedColor() : data.color,
+            timestamp: data.timestamp ?? null
         };
     }
 
-    /**
-     * Creates the Discord payload directly from stored data. Setters only update data; this runs at the
-     * `toJSON()`/`send()` boundary, so a random `color` pool and `timestamp: true` resolve exactly
-     * once per serialization, not once per setter call.
-     */
+    /** Serializes the embed to Discord API JSON, resolving any color pool and `timestamp: true` at call time. */
     toJSON(): APIEmbed {
-        const formatting = this.createFormattingContext();
-        const author = normalizeAuthor(this.data.author);
-        const title = normalizeTitle(this.data.title);
-        const footer = normalizeFooter(this.data.footer);
+        const author = normalizeTextBlock(this.data.author);
+        const title = normalizeTextBlock(this.data.title);
+        const footer = normalizeTextBlock(this.data.footer);
         const description = normalizeDescription(this.data.description);
         const embed: APIEmbed = {};
 
         // --- Text Blocks ---
         if (author?.text) {
             embed.author = {
-                name: this.formatText(author.text, formatting),
-                icon_url: this.resolveIcon(author.icon, formatting),
-                url: author.hyperlink ? this.formatText(author.hyperlink, formatting) : undefined
+                name: author.text,
+                icon_url: author.icon ?? undefined,
+                url: author.hyperlink ?? undefined
             };
         }
 
         if (title?.text) {
-            embed.title = this.formatText(title.text, formatting);
-            if (title.hyperlink) embed.url = this.formatText(title.hyperlink, formatting);
+            embed.title = title.text;
+            if (title.hyperlink) embed.url = title.hyperlink;
         }
 
-        if (description) embed.description = this.formatText(description, formatting);
+        if (description) embed.description = description;
 
         if (footer?.text) {
             embed.footer = {
-                text: this.formatText(footer.text, formatting),
-                icon_url: this.resolveIcon(footer.icon, formatting)
+                text: footer.text,
+                icon_url: footer.icon ?? undefined
             };
         }
 
         // --- Media ---
-        if (this.data.thumbnailUrl) embed.thumbnail = { url: this.formatText(this.data.thumbnailUrl, formatting) };
-        if (this.data.imageUrl) embed.image = { url: this.formatText(this.data.imageUrl, formatting) };
+        if (this.data.thumbnailUrl) embed.thumbnail = { url: this.data.thumbnailUrl };
+        if (this.data.imageUrl) embed.image = { url: this.data.imageUrl };
 
         // --- Metadata ---
-        const color = this.resolveColor();
+        const color = resolveUxColor(this.data.color);
         if (color !== null) embed.color = resolveColor(color);
 
         const timestamp = this.data.timestamp;
@@ -220,195 +158,76 @@ export class BetterEmbed {
             throw new Error(`[BetterEmbed] Embeds cannot have more than 25 fields (got ${validFields.length})`);
         }
 
-        const fields = validFields.map(field => ({
-            ...field,
-            name: this.formatText(field.name, formatting),
-            value: this.formatText(field.value, formatting)
-        }));
-
-        if (fields.length) embed.fields = fields;
+        if (validFields.length) embed.fields = validFields.map(field => ({ ...field }));
         return embed;
     }
 
-    private createFormattingContext(): FormattingContext {
-        const contextUser = this.getContextUser();
-        const member = contextUser instanceof GuildMember ? contextUser : this.getContextMember();
-        const user =
-            member?.user ?? (contextUser instanceof User ? contextUser : (this.data.context?.interaction?.user ?? null));
-
-        return {
-            user,
-            member,
-            client: this.getContextClient(),
-            now: new Date(),
-            substitutions: new Map()
-        };
-    }
-
-    private getContextUser(): GuildMember | User | null {
-        const context = this.data.context;
-        if (!context) return null;
-
-        return (
-            context.user ??
-            this.getContextMember() ??
-            context.interaction?.user ??
-            context.message?.member ??
-            context.message?.author ??
-            null
-        );
-    }
-
-    private getContextMember(): GuildMember | null {
-        const member = this.data.context?.interaction?.member;
-        if (member instanceof GuildMember) return member;
-        return this.data.context?.message?.member ?? null;
-    }
-
-    private getContextClient(): Client | null {
-        const context = this.data.context;
-        if (!context) return null;
-
-        return context.client ?? context.interaction?.client ?? context.message?.client ?? context.channel?.client ?? null;
-    }
-
-    private formatText(text: string, context: FormattingContext): string {
-        if (!this.data.acf) return text;
-        if (!text.includes("$")) return text;
-        let dollarSubstitution = false;
-        const formatted = text.replace(TOKEN_MATCHER, (match, token: string) => {
-            const value = resolveToken(context, token);
-            if (value?.includes("$")) dollarSubstitution = true;
-            return value ?? match;
-        });
-        if (!dollarSubstitution) return formatted;
-
-        // Discord names can contain tokens or replacement syntax ($&, $$). Preserve ordered String.replace semantics.
-        for (const token of TEXT_TOKENS) {
-            const matcher = new RegExp(`(?<!\\\\)\\$${token}\\b`, "g");
-            if (!matcher.test(text)) continue;
-            text = text.replace(matcher, resolveToken(context, token) ?? `$${token}`);
-        }
-        return text;
-    }
-
-    private resolveIcon(icon: string | boolean | null | undefined, context: FormattingContext): string | undefined {
-        if (icon === true) return resolveToken(context, "USER_AVATAR");
-        if (typeof icon === "string") return this.formatText(icon, context);
-        return undefined;
-    }
-
-    private resolveColor(): ColorResolvable | null {
-        if (this.data.color === null) return null;
-        if (!Array.isArray(this.data.color)) return this.data.color;
-        if (!this.data.color.length) return null;
-        return this.data.color[Math.floor(Math.random() * this.data.color.length)] ?? null;
-    }
-
-    /**
-     * Creates a new BetterEmbed using this embed's data with optional overrides.
-     * @param overrides Data to override on the cloned embed
-     */
+    /** Creates a copy of this embed with optional field overrides. */
     clone(overrides: Partial<BetterEmbedData> = {}): BetterEmbed {
         return new BetterEmbed({ ...this.data, ...overrides });
     }
 
-    /**
-     * Sets the embed author.
-     * @param author Author text, author options, or null to clear it
-     */
+    /** Sets the embed author, or clears it with `null`. */
     setAuthor(author: string | BetterEmbedAuthor | null): this {
         this.data.author = author;
         return this;
     }
 
-    /**
-     * Sets the embed title.
-     * @param title Title text, title options, or null to clear it
-     */
+    /** Sets the embed title, or clears it with `null`. */
     setTitle(title: string | BetterEmbedTitle | null): this {
         this.data.title = title;
         return this;
     }
 
-    /**
-     * Sets the embed description.
-     * @param description Description text, description lines, or null to clear it
-     */
+    /** Sets the embed description or conditional lines, or clears it with `null`. */
     setDescription(description: BetterEmbedData["description"]): this {
         this.data.description = description ?? null;
         return this;
     }
 
-    /**
-     * Sets the embed thumbnail URL.
-     * @param url Thumbnail URL or null to clear it
-     */
+    /** Sets the thumbnail URL, or clears it with `null`. */
     setThumbnail(url: string | null): this {
         this.data.thumbnailUrl = url;
         return this;
     }
 
-    /**
-     * Sets the embed image URL.
-     * @param url Image URL or null to clear it
-     */
+    /** Sets the main image URL, or clears it with `null`. */
     setImage(url: string | null): this {
         this.data.imageUrl = url;
         return this;
     }
 
-    /**
-     * Sets the embed footer.
-     * @param footer Footer text, footer options, or null to clear it
-     */
+    /** Sets the embed footer, or clears it with `null`. */
     setFooter(footer: string | BetterEmbedFooter | null): this {
         this.data.footer = footer;
         return this;
     }
 
-    /**
-     * Sets the embed color.
-     * @param color Color, random color choices, or null to clear it
-     */
+    /** Sets the embed color or random color pool, or clears it with `null`. */
     setColor(color: ColorResolvable | ColorResolvable[] | null): this {
         this.data.color = color;
         return this;
     }
 
-    /**
-     * Sets the embed timestamp.
-     * @param timestamp Timestamp value, true for the current time, or null to clear it
-     */
+    /** Sets the embed timestamp (`true` uses serialization time), or clears it with `null`. */
     setTimestamp(timestamp: number | boolean | Date | null): this {
         this.data.timestamp = timestamp;
         return this;
     }
 
-    /**
-     * Appends fields to the embed.
-     * @param fields Fields to append
-     */
-    addFields(fields: APIEmbedField[]): this {
+    /** Appends fields to the embed, ignoring `null` and `undefined` entries. */
+    addFields(...fields: (APIEmbedField | null | undefined)[]): this {
         this.data.fields = [...this.data.fields, ...fields];
         return this;
     }
 
-    /**
-     * Replaces all embed fields.
-     * @param fields Fields to set
-     */
-    setFields(fields: APIEmbedField[]): this {
+    /** Replaces all embed fields, ignoring `null` and `undefined` entries. */
+    setFields(...fields: (APIEmbedField | null | undefined)[]): this {
         this.data.fields = fields;
         return this;
     }
 
-    /**
-     * Removes and inserts fields at the given index.
-     * @param index Index to start changing fields at
-     * @param deleteCount Number of fields to remove
-     * @param fields Fields to insert
-     */
+    /** Removes `deleteCount` fields starting at `index` and inserts any new fields there. */
     spliceFields(index: number, deleteCount: number, ...fields: APIEmbedField[]): this {
         const updatedFields = [...this.data.fields];
         updatedFields.splice(index, deleteCount, ...fields);
@@ -416,24 +235,47 @@ export class BetterEmbed {
         return this;
     }
 
-    /**
-     * Sends this embed through dynaSend.
-     * @param handler Discord object to send through
-     * @param options Additional dynaSend options
-     * @param overrides Data to apply to a cloned embed before sending
-     */
+    /** Sends this embed via `dynaSend`, applying optional `overrides` to a clone; fresh interaction replies return `null` unless `withResponse: true`. */
+    send(
+        handler: Message,
+        options: DynaSendOptions & {
+            method: "edit";
+        },
+        overrides?: Partial<BetterEmbedData>
+    ): Promise<Message>;
+    send<T extends MessageSendHandler>(
+        handler: T,
+        options?: DynaSendOptions,
+        overrides?: Partial<BetterEmbedData>
+    ): Promise<SentMessage<T>>;
+    send<T extends SendHandler>(
+        handler: T,
+        options: DynaSendOptions & MessageReturningSendOptions,
+        overrides?: Partial<BetterEmbedData>
+    ): Promise<SentMessage<T>>;
+    send<T extends SendHandler>(
+        handler: T,
+        options?: DynaSendOptions,
+        overrides?: Partial<BetterEmbedData>
+    ): Promise<SentMessage<T> | null>;
     send(
         handler: SendHandler,
         options: DynaSendOptions = {},
         overrides?: Partial<BetterEmbedData>
     ): Promise<Message | null> {
-        const content =
-            options.content && this.data.acf
-                ? this.formatText(options.content, this.createFormattingContext())
-                : options.content;
         const embeds = [overrides ? this.clone(overrides) : this, ...(options.embeds ?? [])];
-        const sendOptions: RequiredDynaSendOptions = { ...options, content, embeds };
+        const sendOptions: RequiredDynaSendOptions = { ...options, embeds };
 
         return dynaSend(handler, sendOptions);
+    }
+
+    /** Sends this embed as a follow-up to an interaction. */
+    followUp(interaction: InteractionBasedSendHandler, options: DynaSendOptions = {}): Promise<TriggeredMessage> {
+        return dynaSend(interaction, { ...options, embeds: [this, ...(options.embeds ?? [])], method: "followUp" });
+    }
+
+    /** Edits a message or interaction reply to display this embed. */
+    edit(target: InteractionBasedSendHandler | Message, options: DynaSendOptions = {}): Promise<Message> {
+        return dynaSend(target, { ...options, embeds: [this, ...(options.embeds ?? [])], method: "edit" });
     }
 }

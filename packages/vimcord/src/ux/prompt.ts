@@ -1,126 +1,93 @@
-import type { CommandInteraction, Message, MessageEditOptions } from "discord.js";
-import type { BetterModalSubmitResult } from "./betterModal.js";
-import type { DynaSendOptions, EmbedResolvable, RequiredDynaSendOptions, SendHandler } from "./dynaSend.js";
-import type { OnResolve, Participant, ResolveResult, TimingOptions } from "./shared.js";
+import type { Message, MessageComponentInteraction, MessageEditOptions, User } from "discord.js";
+import type { DynaSendOptions, EmbedResolvable, SendHandler, TriggeredMessage } from "./dynaSend.js";
+import type {
+    InferredSendOptions,
+    OnResolve,
+    ParticipantSendArgs,
+    ParticipantsOption,
+    ResolveResult,
+    TimingOptions
+} from "./shared.js";
 
-import {
-    ActionRowBuilder,
-    BaseInteraction,
-    ButtonBuilder,
-    ButtonStyle,
-    ComponentType,
-    EmbedBuilder,
-    TextInputStyle
-} from "discord.js";
+import { ActionRowBuilder, BaseInteraction, ButtonBuilder, ButtonStyle, ComponentType } from "discord.js";
 import { BetterCollector } from "./betterCollector.js";
-import { BetterModal } from "./betterModal.js";
+import { BetterEmbed } from "./betterEmbed.js";
 import { dynaSend } from "./dynaSend.js";
-import { handleResolveAction, ResolveAction, resolveTiming } from "./shared.js";
-import { getGlobalUxConfig } from "./uxConfig.js";
+import { assertTargetHasTrigger, handleResolveAction, isMessageGone, resolveTiming, startDeferGuard } from "./shared.js";
+import { uxConfig } from "./uxConfig.js";
 
-export type PromptCollector = BetterCollector<ComponentType.Button>;
 export type PromptButtonResolvable = ButtonBuilder | ((button: ButtonBuilder) => ButtonBuilder);
-export type PromptTimingOptions = TimingOptions;
 
-/** How a button prompt was answered. `"timeout"` also covers a collector stopped externally with no user decision. */
+/** Outcome of a button prompt (`"timeout"` includes external stops with no click). */
 export type PromptStatus = "confirmed" | "rejected" | "custom" | "timeout";
-/** How a modal prompt was answered. `"invalid"` means the submitted text was neither a yes nor a no. */
-export type PromptModalStatus = Exclude<PromptStatus, "custom"> | "invalid";
 
-/** User-facing confirm and reject button overrides. */
+/** Confirm and reject button overrides. */
 export interface PromptMessageButtonOptions {
-    /** Confirm button override. */
+    /** Confirm button override. @default UX config's prompt.buttons.confirm */
     confirm?: PromptButtonResolvable;
-    /** Reject button override. */
+    /** Reject button override. @default UX config's prompt.buttons.reject */
     reject?: PromptButtonResolvable;
 }
 
-/** Extra prompt button with an optional style to use when it is selected. */
-export interface PromptAdditionalButtonOptions {
-    button: ButtonBuilder;
-    /** Style used when this button ends a highlighted prompt. Defaults to Primary. */
-    selectedStyle?: ButtonStyle;
-}
+type PromptSendFields = Omit<DynaSendOptions, "components" | "withResponse">;
 
-/** Options for sending a button-based confirmation prompt. */
-export interface PromptMessageBaseOptions {
-    /** Users allowed to interact with the prompt. */
-    participants?: Participant[];
-    /** Message content sent with the prompt. */
-    content?: string;
-    /** Embed sent with the prompt. */
-    embed?: EmbedResolvable;
-    /** Confirm and reject button overrides. */
+/** Options for `promptMessage()`. */
+export interface PromptMessageBaseOptions extends PromptSendFields {
+    /** Users allowed to click; required when the target has no trigger. @default inferred from target */
+    participants?: ParticipantsOption;
+    /** Embed shown above the buttons, or `null` to suppress the default prompt embed. @default UX config's default prompt embed when no other content is provided */
+    embed?: EmbedResolvable | null;
+    /** Confirm and reject button overrides. @default UX config's prompt.buttons */
     buttons?: PromptMessageButtonOptions;
-    /** Extra buttons appended after reject. Wrap a button to override its selected style. */
-    additionalButtons?: (ButtonBuilder | PromptAdditionalButtonOptions)[];
-    /** Whether pressing an additional button ends the prompt with `status: "custom"` and the pressed
-     * custom ID. Off by default so callers already driving those buttons through `onCollector` keep
-     * their current behavior.
-     * @default false
-     */
-    resolveOnAdditionalButton?: boolean;
-    /** Receives the internal collector before waiting so extra button listeners can be registered. */
-    onCollector?: (collector: PromptCollector) => void | Promise<void>;
-    /** Cleanup action or awaited final payload, applied once after the decision. @default ResolveAction.DeleteMessage */
+    /** Up to 3 extra buttons that resolve with `status: "custom"` and their `customId`. @default [] */
+    extraButtons?: ButtonBuilder[];
+    /** Cleanup action or final edit callback run once the prompt resolves. @default "disable" */
     onResolve?: OnResolve<PromptResolveContext>;
-    /** Whether DisableComponents should keep the selected prompt button colored. */
-    highlightSelectedButton?: boolean;
 }
 
-export type PromptMessageOptions = PromptMessageBaseOptions & PromptTimingOptions;
+/** Prompt content, delivery, participants, decision buttons, timing, and cleanup. */
+export type PromptMessageOptions = PromptMessageBaseOptions & TimingOptions;
 
 /** Result returned by a button-based confirmation prompt. */
 export interface PromptMessageResult {
     /** How the prompt was answered. */
     status: PromptStatus;
-    /** Custom ID of the pressed additional button. Only set when `status` is `"custom"`. */
+    /** Custom ID of the pressed extra button. Only set when `status` is `"custom"`. */
     customId?: string;
-    /** Prompt message returned by dynaSend when Discord provides one. */
-    message?: Message;
-}
-
-/** Decision passed to the prompt's resolution callback. */
-export interface PromptResolveContext extends PromptMessageResult {
+    /** Button interaction that resolved the prompt, or undefined on timeout. */
+    interaction?: MessageComponentInteraction;
+    /** User who clicked the resolving button, or undefined on timeout. */
+    user?: User;
+    /** The prompt message, as Discord last returned it. */
     message: Message;
 }
 
-/** Options for prompting with a yes/no modal. */
-export interface PromptModalOptions {
-    /** Time in milliseconds before the modal stops waiting */
-    timeout: number;
-    /** Text input label */
-    inputLabel?: string;
-    /** Text input placeholder */
-    inputPlaceholder?: string;
-}
-
-/** Result returned by a yes/no modal prompt. */
-export interface PromptModalResult {
-    /** How the modal was answered. */
-    status: PromptModalStatus;
-    /** BetterModal submit result for the submitted modal. Absent only when `status` is `"timeout"`. */
-    submitResult?: BetterModalSubmitResult;
-}
+/** Decision passed to the prompt's resolution callback. */
+export type PromptResolveContext = PromptMessageResult;
 
 const PROMPT_CUSTOM_IDS = {
     confirm: "prompt:confirm",
-    reject: "prompt:reject",
-    input: "prompt:input"
+    reject: "prompt:reject"
 } as const;
 
+/** A builder override replaces the default button, borrowing only its style; a function edits a copy of it. */
 function createPromptButton(fallback: ButtonBuilder, customId: string, override?: PromptButtonResolvable): ButtonBuilder {
-    const button = typeof override === "function" ? override(new ButtonBuilder(fallback.data)) : override;
+    const data =
+        typeof override === "function"
+            ? override(new ButtonBuilder(fallback.data)).data
+            : override
+              ? { style: fallback.data.style, ...override.data }
+              : fallback.data;
 
-    return new ButtonBuilder({ ...fallback.data, ...button?.data }).setCustomId(customId);
+    return new ButtonBuilder(data).setCustomId(customId);
 }
 
 function buildPromptRow(
     confirmButton: ButtonBuilder,
     rejectButton: ButtonBuilder,
-    additionalButtons: PromptAdditionalButtonOptions[]
+    extraButtons: ButtonBuilder[]
 ): ActionRowBuilder<ButtonBuilder> {
-    const buttons = [confirmButton, rejectButton, ...additionalButtons.map(({ button }) => button)];
+    const buttons = [confirmButton, rejectButton, ...extraButtons];
 
     if (buttons.length > 5) throw new Error("[Prompt] Prompt rows cannot contain more than 5 buttons");
 
@@ -137,8 +104,7 @@ function getButtonCustomId(button: ButtonBuilder): string | null {
 /** Colors the chosen prompt button; shared resolution disables the resulting component tree. */
 function highlightPromptComponents(
     components: NonNullable<MessageEditOptions["components"]>,
-    pressedCustomId: string | null,
-    selectedAdditionalStyle?: ButtonStyle
+    pressedCustomId: string | null
 ) {
     return components.map(row => {
         const data = ("toJSON" in row ? row.toJSON() : row) as {
@@ -149,125 +115,108 @@ function highlightPromptComponents(
         return {
             ...data,
             components: data.components.map(c => {
-                const unchosen =
-                    pressedCustomId !== null &&
-                    c.custom_id !== pressedCustomId &&
-                    (c.custom_id === PROMPT_CUSTOM_IDS.confirm || c.custom_id === PROMPT_CUSTOM_IDS.reject);
-                return {
-                    ...c,
-                    style:
-                        c.custom_id === pressedCustomId && selectedAdditionalStyle !== undefined
-                            ? selectedAdditionalStyle
-                            : unchosen
-                              ? ButtonStyle.Secondary
-                              : c.style
-                };
+                const isDecision = c.custom_id === PROMPT_CUSTOM_IDS.confirm || c.custom_id === PROMPT_CUSTOM_IDS.reject;
+                if (c.custom_id === pressedCustomId) return isDecision ? c : { ...c, style: ButtonStyle.Primary };
+                return pressedCustomId !== null && isDecision ? { ...c, style: ButtonStyle.Secondary } : c;
             })
         };
     });
 }
 
-/**
- * Sends a confirmation prompt and waits for confirm or reject.
- * @param handler Discord target used to send the prompt
- * @param options Prompt options
- * @param sendOptions Additional options passed to dynaSend
- */
-export async function promptMessage(
-    handler: SendHandler,
-    options: PromptMessageOptions,
-    sendOptions?: DynaSendOptions
-): Promise<PromptMessageResult> {
+/** Sends a confirmation prompt with buttons and resolves with the user's choice or `"timeout"`. */
+export function promptMessage<T extends SendHandler>(
+    handler: T,
+    ...args: ParticipantSendArgs<
+        T,
+        [options?: PromptMessageOptions & InferredSendOptions<T>],
+        [
+            options: PromptMessageOptions & {
+                /** Users allowed to click (`[]` allows nobody, `"anyone"` allows everyone). */
+                participants: ParticipantsOption;
+            }
+        ]
+    >
+): Promise<PromptMessageResult>;
+export async function promptMessage(handler: SendHandler, options: PromptMessageOptions = {}): Promise<PromptMessageResult> {
+    const { participants, embed, buttons, extraButtons = [], onResolve, idle, timeout, ...sendOptions } = options;
+    const timingOptions = timeout !== undefined ? { timeout } : { idle };
+    assertTargetHasTrigger(handler, participants, sendOptions.method);
     resolveTiming(options);
-    const config = getGlobalUxConfig().prompt;
-    const additionalButtons: PromptAdditionalButtonOptions[] = (options.additionalButtons ?? []).map(item =>
-        item instanceof ButtonBuilder ? { button: item } : item
-    );
+    const config = uxConfig.prompt;
 
     // --- Buttons ---
-    const confirmButton = createPromptButton(config.buttons.confirm, PROMPT_CUSTOM_IDS.confirm, options.buttons?.confirm);
-    const rejectButton = createPromptButton(config.buttons.reject, PROMPT_CUSTOM_IDS.reject, options.buttons?.reject);
+    const confirmButton = createPromptButton(config.buttons.confirm, PROMPT_CUSTOM_IDS.confirm, buttons?.confirm);
+    const rejectButton = createPromptButton(config.buttons.reject, PROMPT_CUSTOM_IDS.reject, buttons?.reject);
 
-    const selectedAdditionalStyles = new Map<string, ButtonStyle>();
-    const additionalCustomIds = additionalButtons.map(({ button, selectedStyle }) => {
+    const extraCustomIds = extraButtons.map(button => {
         const customId = getButtonCustomId(button);
-        if (!customId) throw new Error("[Prompt] Additional buttons must have a customId");
+        if (!customId) throw new Error("[Prompt] Extra buttons must have a customId");
 
         if (customId === PROMPT_CUSTOM_IDS.confirm || customId === PROMPT_CUSTOM_IDS.reject) {
-            throw new Error(`[Prompt] Additional buttons cannot use the reserved customId "${customId}"`);
+            throw new Error(`[Prompt] Extra buttons cannot use the reserved customId "${customId}"`);
         }
 
-        selectedAdditionalStyles.set(customId, selectedStyle ?? ButtonStyle.Primary);
         return customId;
     });
 
     // --- Message ---
+    const hasExplicitContent = Boolean(
+        sendOptions.content ||
+        sendOptions.embeds?.length ||
+        sendOptions.files?.length ||
+        sendOptions.stickers?.length ||
+        sendOptions.poll ||
+        sendOptions.forward
+    );
+    const embeds =
+        embed !== undefined
+            ? embed === null
+                ? sendOptions.embeds
+                : [embed, ...(sendOptions.embeds ?? [])]
+            : hasExplicitContent
+              ? sendOptions.embeds
+              : [new BetterEmbed({ title: config.defaultTitle, description: config.defaultDescription })];
+
     // A fresh interaction reply needs `withResponse: true` or Discord never returns the message the
     // collector attaches to; force it so the caller's own send options can never silently disable this.
     const message = await dynaSend(handler, {
         ...sendOptions,
-        content: options.content ?? sendOptions?.content,
-        embeds: [
-            options.embed ?? new EmbedBuilder().setTitle(config.defaultTitle).setDescription(config.defaultDescription)
-        ],
-        components: [buildPromptRow(confirmButton, rejectButton, additionalButtons)],
+        embeds,
+        components: [buildPromptRow(confirmButton, rejectButton, extraButtons)],
         withResponse: true
-    } satisfies RequiredDynaSendOptions);
-
-    if (!message) return { status: "timeout" };
-
-    // --- Collector ---
-    // The custom ID of the button that ended the prompt, or null if nothing was pressed.
-    let pressedCustomId: string | null = null;
-    const collector = new BetterCollector(message, {
-        ...options,
-        type: ComponentType.Button,
-        participants: options.participants,
-        onResolve: ResolveAction.DoNothing
     });
 
-    collector.on(
-        PROMPT_CUSTOM_IDS.confirm,
-        async () => {
-            if (pressedCustomId !== null) return;
-            pressedCustomId = PROMPT_CUSTOM_IDS.confirm;
-            collector.stop("confirmed");
-        },
-        { defer: { update: true } }
-    );
+    // --- Collector ---
+    // The button click that ended the prompt, or null if nothing was pressed.
+    let pressedCustomId: string | null = null;
+    let pressedInteraction: MessageComponentInteraction | undefined;
+    // The signature already required `participants` for targets with no trigger.
+    const interaction = handler instanceof BaseInteraction ? handler : undefined;
+    const collector = new BetterCollector(message as TriggeredMessage, {
+        participants,
+        ...timingOptions,
+        interaction,
+        onResolve: "keep"
+    });
 
-    collector.on(
-        PROMPT_CUSTOM_IDS.reject,
-        async () => {
-            if (pressedCustomId !== null) return;
-            pressedCustomId = PROMPT_CUSTOM_IDS.reject;
-            collector.stop("rejected");
-        },
-        { defer: { update: true } }
-    );
+    const resolveOn = (customId: string, reason: string) =>
+        collector.on(customId, async i => {
+            if (pressedCustomId !== null) {
+                await i.deferUpdate().catch(() => {});
+                return;
+            }
+            pressedCustomId = customId;
+            pressedInteraction = i;
+            collector.stop(reason);
+        });
 
-    if (options.resolveOnAdditionalButton) {
-        for (const customId of additionalCustomIds) {
-            collector.on(
-                customId,
-                async () => {
-                    if (pressedCustomId !== null) return;
-                    pressedCustomId = customId;
-                    collector.stop("custom");
-                },
-                { defer: { update: true } }
-            );
-        }
-    }
+    resolveOn(PROMPT_CUSTOM_IDS.confirm, "confirmed");
+    resolveOn(PROMPT_CUSTOM_IDS.reject, "rejected");
+    for (const customId of extraCustomIds) resolveOn(customId, "custom");
 
-    // Register completion before awaiting onCollector: if that callback stops the collector (or it
-    // times out) before returning, "end" must not fire while nothing is listening yet.
-    const ended = new Promise<void>(resolve => collector.onEnd(() => resolve()));
-    await options.onCollector?.(collector);
-    await ended;
+    const reason = await new Promise<string>(resolve => collector.onEnd(resolve));
 
-    // Any ending without a resolving click - a real timeout or a collector stopped externally
-    // (e.g. from onCollector) - is reported as "timeout"; only a click is a decision.
+    // Any ending without a resolving click is reported as "timeout"; only a click is a decision.
     const status: PromptStatus =
         pressedCustomId === PROMPT_CUSTOM_IDS.confirm
             ? "confirmed"
@@ -281,60 +230,48 @@ export async function promptMessage(
     const context: PromptResolveContext = {
         status,
         customId: status === "custom" ? (pressedCustomId ?? undefined) : undefined,
+        interaction: pressedInteraction,
+        user: pressedInteraction?.user,
         message
     };
-    const result =
-        typeof options.onResolve === "function"
-            ? await options.onResolve(context)
-            : (options.onResolve ?? ResolveAction.DeleteMessage);
+    let result: ResolveResult;
+    if (typeof onResolve === "function") {
+        const pending = onResolve(context);
+        if (pending instanceof Promise) {
+            // Only defer if the callback approaches Discord's deadline, so fast async work still finishes in one update().
+            const guard = startDeferGuard(pressedInteraction);
+            try {
+                result = await pending;
+            } finally {
+                await guard.settle();
+            }
+        } else {
+            result = pending;
+        }
+    } else {
+        result = onResolve ?? "disable";
+    }
+    if (isMessageGone(reason)) {
+        if (pressedInteraction && !pressedInteraction.replied && !pressedInteraction.deferred) {
+            await pressedInteraction.deferUpdate().catch(() => {});
+        }
+        return context;
+    }
     const action = typeof result === "string" ? result : result.action;
     let resolution: ResolveResult = result;
-    if (action === ResolveAction.DisableComponents && (options.highlightSelectedButton ?? config.highlightSelectedButton)) {
+    if (action === "disable" && config.highlightSelectedButton) {
         const payload = typeof result === "string" ? { action: result } : result;
         resolution = {
             ...payload,
-            components: highlightPromptComponents(
-                payload.components ?? message.components,
-                pressedCustomId,
-                pressedCustomId === null ? undefined : selectedAdditionalStyles.get(pressedCustomId)
-            ) as never
+            components: highlightPromptComponents(payload.components ?? message.components, pressedCustomId) as never
         };
     }
     const resolvedMessage = await handleResolveAction(
         message,
         resolution,
-        sendOptions?.allowedMentions,
-        handler instanceof BaseInteraction ? handler : undefined
+        sendOptions.allowedMentions,
+        interaction,
+        pressedInteraction
     );
     return { ...context, message: resolvedMessage ?? message };
-}
-
-/**
- * Prompts for a yes/no answer in a modal.
- * @param interaction Interaction used to show the modal
- * @param question Question to display as the modal title
- * @param options Modal prompt options
- */
-export async function promptModal(
-    interaction: CommandInteraction,
-    question: string,
-    options: PromptModalOptions
-): Promise<PromptModalResult> {
-    const config = getGlobalUxConfig().prompt;
-    const modal = new BetterModal({ title: question }).addTextInput({
-        customId: PROMPT_CUSTOM_IDS.input,
-        label: options.inputLabel ?? config.inputLabel,
-        style: TextInputStyle.Short,
-        placeholder: options.inputPlaceholder ?? config.inputPlaceholder,
-        required: true
-    });
-
-    const submitResult = await modal.showAndAwait(interaction, { timeout: options.timeout });
-    if (!submitResult) return { status: "timeout" };
-
-    const value = submitResult.getField(PROMPT_CUSTOM_IDS.input, ComponentType.TextInput).trim().toLowerCase();
-    const status: PromptModalStatus =
-        value === "yes" || value === "y" ? "confirmed" : value === "no" || value === "n" ? "rejected" : "invalid";
-
-    return { status, submitResult };
 }

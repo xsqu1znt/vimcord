@@ -1,11 +1,11 @@
 import type { mongo, QueryOptions, Types, UpdateQuery, UpdateWithAggregationPipeline } from "mongoose";
-import type { Vimcord } from "vimcord";
-import type { CreateDocument, InferDoc, InferHydratedDoc } from "./MongoSchemaBuilder.js";
+import type { InferDoc } from "./MongoSchemaBuilder.js";
 
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { Document } from "mongoose";
-import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import { MongoosePlugin } from "./index.js";
+import { Vimcord } from "vimcord";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { DocumentNotFoundError, MongoosePlugin, useTransaction } from "./index.js";
 import { createMongoSchema } from "./MongoSchemaBuilder.js";
 
 const stubClient = { logger: { plugin: { debug: () => {} } } } as unknown as Vimcord;
@@ -46,17 +46,22 @@ beforeAll(async () => {
     await plugin.mongoose.connect(replSet.getUri(), { dbName: "test" });
     await Cooldowns.create({ key: "init" }); // Creates the collection, which a transaction can't do
     await Cooldowns.deleteAll({});
-    await Cooldowns.model!.init(); // Builds the unique index the contention test relies on
+    await Cooldowns.model.init(); // Builds the unique index the contention test relies on
 }, 120_000);
 
 afterAll(async () => {
-    await plugin.disconnect();
+    await plugin.mongoose.disconnect();
     await replSet.stop();
 });
 
 beforeEach(async () => {
+    vi.spyOn(Vimcord, "getInstance").mockReturnValue({ plugins: { get: () => plugin } } as unknown as Vimcord);
     await Cooldowns.deleteAll({});
     await CachedCooldowns.deleteAll({});
+});
+
+afterEach(() => {
+    vi.restoreAllMocks();
 });
 
 describe("hydrated timestamp inference", () => {
@@ -74,11 +79,10 @@ describe("hydrated timestamp inference", () => {
                 { timestamps: true }
             )
         );
-        const input = { releaseId: 1, status: "draft" } satisfies CreateDocument<typeof builder>;
+        const input = { releaseId: 1, status: "draft" } as const;
         const doc = await builder.create(input);
         const plain = doc.toObject();
 
-        expectTypeOf(doc).toEqualTypeOf<InferHydratedDoc<typeof builder>>();
         expectTypeOf(plain).toExtend<InferDoc<typeof builder>>();
         expectTypeOf(doc.createdAt).toEqualTypeOf<Date>();
         expectTypeOf(doc.updatedAt).toEqualTypeOf<Date>();
@@ -97,8 +101,8 @@ describe("hydrated timestamp inference", () => {
         const [created] = await builder.create([{ releaseId: 2, status: "draft" }]);
         expectTypeOf(created!.toObject()).toExtend<InferDoc<typeof builder>>();
         expect(created!.createdAt).toBeInstanceOf(Date);
-        const fetched = await builder.fetch({ releaseId: 1 }, undefined, { lean: false, required: true });
-        expectTypeOf(fetched).toEqualTypeOf<InferHydratedDoc<typeof builder>>();
+        const fetched = await builder.fetch({ releaseId: 1 }, { lean: false, required: true });
+        expectTypeOf(fetched).toEqualTypeOf<typeof doc>();
         expectTypeOf(fetched.toObject()).toExtend<InferDoc<typeof builder>>();
         expect(fetched.toObject().createdAt).toEqual(plain.createdAt);
     });
@@ -349,11 +353,7 @@ describe("update() and upsert() projections", () => {
 
     it("preserves validation, sorting, and update middleware without running findOne middleware", async () => {
         const builder = attach(
-            createMongoSchema(
-                "projectedWrites",
-                { key: String, hits: { type: Number, min: 0, default: 0 } },
-                { leanByDefault: false }
-            )
+            createMongoSchema("projectedWrites", { key: String, hits: { type: Number, min: 0, default: 0 } })
         );
         const found = vi.fn();
         const updated = vi.fn();
@@ -368,8 +368,16 @@ describe("update() and upsert() projections", () => {
             { key: "b", hits: 2 }
         ]);
 
-        const result = await builder.update({}, { hits: 3 }, { projection: { key: 1, _id: 0 }, sort: { hits: -1 } });
-        const upserted = await builder.upsert({ key: "c" }, { hits: 4 }, { projection: { hits: 1, _id: false } });
+        const result = await builder.update(
+            {},
+            { hits: 3 },
+            { projection: { key: 1, _id: 0 }, sort: { hits: -1 }, lean: false }
+        );
+        const upserted = await builder.upsert(
+            { key: "c" },
+            { hits: 4 },
+            { projection: { hits: 1, _id: false }, lean: false }
+        );
 
         expect(result?.toObject()).toEqual({ key: "b" });
         expect(upserted.toObject()).toEqual({ hits: 4 });
@@ -377,14 +385,35 @@ describe("update() and upsert() projections", () => {
         expect(updated).toHaveBeenCalledTimes(2);
         expectTypeOf(result!.save).toBeFunction();
         expectTypeOf(upserted.save).toBeFunction();
-        // @ts-expect-error Builder-default hydrated documents also exclude _id.
+        // @ts-expect-error Hydrated documents also exclude _id.
         expectTypeOf(result!._id);
         // @ts-expect-error Upsert preserves hydration and explicit _id exclusion.
         expectTypeOf(upserted._id);
-        await expect(
-            builder.update({ key: "a" }, { hits: -1 }, { runValidators: true, projection: { hits: 1, _id: 0 } })
-        ).rejects.toThrow();
+        await expect(builder.update({ key: "a" }, { hits: -1 }, { projection: { hits: 1, _id: 0 } })).rejects.toThrow();
         expect(await builder.fetch({ key: "a" })).toMatchObject({ hits: 1 });
+    });
+});
+
+describe("projection-aware result types", () => {
+    it("narrows lean results to literal projections and keeps the full document otherwise", async () => {
+        type Doc = InferDoc<typeof Cooldowns>;
+        await Cooldowns.create({ key: "a", hits: 2 });
+        const included = await Cooldowns.fetch({ key: "a" }, { projection: { hits: 1 } });
+        const excluded = await Cooldowns.fetchAll({}, { projection: { key: 0 } });
+        const withoutId = await Cooldowns.fetchLatest({}, { projection: { hits: 1, _id: 0 }, sort: { hits: -1 } });
+        const updated = await Cooldowns.update({ key: "a" }, bump, { projection: { until: 0, _id: 0 } });
+        const fallback = await Cooldowns.fetch({ key: "a" }, { projection: "hits" });
+        const populated = await Cooldowns.fetch({ key: "a" }, { projection: { hits: 1 }, populate: "key" });
+
+        expect(included).toEqual({ _id: expect.anything(), hits: 2 });
+        expect(withoutId).toEqual({ hits: 2 });
+        expect(updated).toEqual({ key: "a", hits: 3 });
+        expectTypeOf(included).toEqualTypeOf<Pick<Doc, "_id" | "hits"> | null>();
+        expectTypeOf(excluded).toEqualTypeOf<Omit<Doc, "key">[]>();
+        expectTypeOf(withoutId).toEqualTypeOf<Pick<Doc, "hits"> | null>();
+        expectTypeOf(updated).toEqualTypeOf<Omit<Doc, "until" | "_id"> | null>();
+        expectTypeOf(fallback).toEqualTypeOf<Doc | null>();
+        expectTypeOf(populated).toEqualTypeOf<Doc | null>();
     });
 });
 
@@ -465,7 +494,7 @@ describe("updateAll()", () => {
 
         expectTypeOf(result).toEqualTypeOf<mongo.UpdateResult>();
         expect(result).toMatchObject({ acknowledged: true, matchedCount: 3, modifiedCount: 2 });
-        const docs = await albums.fetchAll({}, undefined, { sort: { key: 1 } });
+        const docs = await albums.fetchAll({}, { sort: { key: 1 } });
         expect(docs.map(d => d.invIds)).toEqual([["new", "keep", "new"], ["other", "new"], ["keep"], ["outside"]]);
     });
 
@@ -480,7 +509,7 @@ describe("updateAll()", () => {
 
         expectTypeOf(result).toEqualTypeOf<mongo.UpdateResult>();
         expect(result).toMatchObject({ acknowledged: true, matchedCount: 2, modifiedCount: 2 });
-        const docs = await Cooldowns.fetchAll({}, undefined, { sort: { key: 1 } });
+        const docs = await Cooldowns.fetchAll({}, { sort: { key: 1 } });
         expect(docs.map(d => d.hits)).toEqual([2, 5, 9]);
     });
 });
@@ -564,7 +593,7 @@ describe("update() with an update object", () => {
 describe("update() inside a transaction", () => {
     it("rolls back a pipeline upsert when the transaction throws", async () => {
         await expect(
-            Cooldowns.useTransaction(async () => {
+            useTransaction(async () => {
                 const previous = await Cooldowns.update({ key: "a" }, bump, { upsert: true, returnDocument: "before" });
                 expect(previous).toBeNull();
                 expect(await Cooldowns.count({ key: "a" })).toBe(1); // Visible to the session that wrote it
@@ -579,7 +608,7 @@ describe("update() inside a transaction", () => {
         await Cooldowns.create({ key: "a", hits: 4 });
 
         await expect(
-            Cooldowns.useTransaction(async () => {
+            useTransaction(async () => {
                 await Cooldowns.update({ key: "a" }, bump);
                 throw new Error("abort");
             })
@@ -589,7 +618,7 @@ describe("update() inside a transaction", () => {
     });
 
     it("commits sequential pipeline updates that see each other's writes", async () => {
-        const previous = await Cooldowns.useTransaction(async () => {
+        const previous = await useTransaction(async () => {
             await Cooldowns.update({ key: "a" }, bump, { upsert: true });
             return await Cooldowns.update({ key: "a" }, bump, { returnDocument: "before" });
         });
@@ -600,7 +629,7 @@ describe("update() inside a transaction", () => {
 
     it("skips the transaction for `session: null`, so that write survives a rollback", async () => {
         await expect(
-            Cooldowns.useTransaction(async () => {
+            useTransaction(async () => {
                 await Cooldowns.update({ key: "in" }, bump, { upsert: true });
                 await Cooldowns.update({ key: "out" }, bump, { upsert: true, session: null });
                 throw new Error("abort");
@@ -609,6 +638,17 @@ describe("update() inside a transaction", () => {
 
         expect(await Cooldowns.count({ key: "in" })).toBe(0);
         expect(await Cooldowns.count({ key: "out" })).toBe(1);
+    });
+
+    it("joins the active transaction for `session: undefined`, so that write rolls back", async () => {
+        await expect(
+            useTransaction(async () => {
+                await Cooldowns.update({ key: "a" }, bump, { upsert: true, session: undefined });
+                throw new Error("abort");
+            })
+        ).rejects.toThrow("abort");
+
+        expect(await Cooldowns.count({ key: "a" })).toBe(0);
     });
 });
 
@@ -693,11 +733,12 @@ describe("update cache invalidation", () => {
             await CachedCooldowns.fetch({ key: "a" });
             const other = await CachedCooldowns.fetch({ key: "b" });
 
-            await CachedCooldowns.update({ key: "a" }, update);
+            // Unsetting the required key would fail update validation before reaching the cache.
+            await CachedCooldowns.update({ key: "a" }, update, { runValidators: false });
 
             expect(await CachedCooldowns.fetch({ key: "b" })).not.toBe(other);
             expect(await CachedCooldowns.fetch({ key: "a" })).toEqual(
-                await CachedCooldowns.model!.findOne({ key: "a" }).lean()
+                await CachedCooldowns.model.findOne({ key: "a" }).lean()
             );
         }
     );
@@ -718,7 +759,7 @@ describe("update cache invalidation", () => {
                 { key: "a", hits: 1 },
                 { key: "b", hits: 1 }
             ]);
-            const model = CachedCooldowns.model!;
+            const model = CachedCooldowns.model;
             const findOne = model.findOne.bind(model);
             let release!: () => void;
             let started!: () => void;
@@ -780,6 +821,104 @@ describe("update cache invalidation", () => {
     });
 });
 
+describe("insert and delete cache invalidation", () => {
+    it.each(["create", "insertMany"] as const)("%s clears only the inserted keys", async write => {
+        await CachedCooldowns.insertMany([{ key: "a" }, { key: "b" }]);
+        const a = await CachedCooldowns.fetch({ key: "a" });
+        const b = await CachedCooldowns.fetch({ key: "b" });
+        const docs = [{ key: "b", hits: 5 }, { key: "c" }];
+        if (write === "create") await CachedCooldowns.create(docs);
+        else await CachedCooldowns.insertMany(docs);
+
+        expect(await CachedCooldowns.fetch({ key: "a" })).toBe(a);
+        expect(await CachedCooldowns.fetch({ key: "b" })).not.toBe(b);
+        expect(await CachedCooldowns.fetch({ key: "c" })).toMatchObject({ key: "c" });
+    });
+
+    it.each(["delete", "deleteAll"] as const)("%s clears only the key its filter pins", async write => {
+        await CachedCooldowns.insertMany([
+            { key: "a", hits: 1 },
+            { key: "b", hits: 1 },
+            { key: "c", hits: 1 }
+        ]);
+        await CachedCooldowns.fetch({ key: "a" });
+        const b = await CachedCooldowns.fetch({ key: "b" });
+        await CachedCooldowns[write]({ key: { $eq: "a" }, hits: 1 });
+        expect(await CachedCooldowns.fetch({ key: "a" })).toBeNull();
+        expect(await CachedCooldowns.fetch({ key: "b" })).toBe(b);
+
+        await CachedCooldowns.fetch({ key: "c" });
+        await CachedCooldowns[write]({ key: "C" }, { collation: { locale: "en", strength: 2 } });
+        expect(await CachedCooldowns.fetch({ key: "c" })).toBeNull();
+        expect(await CachedCooldowns.fetch({ key: "b" })).not.toBe(b);
+    });
+
+    it("clears everything when writes name a setter-normalized key in a different spelling", async () => {
+        const builder = attach(
+            createMongoSchema(
+                "lowercaseKeys",
+                { key: { type: String, lowercase: true }, hits: { type: Number, default: 0 } },
+                { cache: { key: "key", ttl: 60_000 } }
+            )
+        );
+        await builder.deleteAll({});
+        await builder.insertMany([{ key: "alice" }, { key: "bob" }, { key: "carol" }, { key: "dave" }]);
+
+        await builder.fetch({ key: "alice" });
+        await builder.deleteAll({ key: { $eq: "ALICE" } });
+        expect(await builder.fetch({ key: "alice" })).toBeNull();
+
+        await builder.fetch({ key: "bob" });
+        await builder.delete({ key: "BOB" });
+        expect(await builder.fetch({ key: "bob" })).toBeNull();
+
+        await builder.fetch({ key: "carol" });
+        await builder.update({ key: "CAROL" }, { $set: { hits: 1 } });
+        expect(await builder.fetch({ key: "carol" })).toMatchObject({ hits: 1 });
+
+        const dave = await builder.fetch({ key: "dave" });
+        await builder.create({ key: "DAVE" });
+        expect(await builder.fetch({ key: "dave" })).not.toBe(dave);
+    });
+
+    it.each(["create", "insertMany"] as const)("%s reads a defaulted cache key from the inserted documents", async write => {
+        let next = 0;
+        const builder = attach(
+            createMongoSchema(
+                `defaultedKeys_${write}`,
+                { code: { type: String, default: () => `generated-${next++}` }, hits: Number },
+                { cache: { key: "code", ttl: 60_000 } }
+            )
+        );
+        await builder.insertMany([{ code: "a" }]);
+        const a = await builder.fetch({ code: "a" });
+
+        if (write === "create") await builder.create({ hits: 1 });
+        else await builder.insertMany([{ hits: 1 }]);
+        expect(await builder.fetch({ code: "a" })).toBe(a);
+    });
+
+    it("reads a dotted cache key from inserted documents and clears everything when one lacks it", async () => {
+        const builder = attach(
+            createMongoSchema(
+                "insertedNestedKeys",
+                { agency: { id: String }, hits: Number },
+                { cache: { key: "agency.id", ttl: 60_000 } }
+            )
+        );
+        await builder.insertMany([{ agency: { id: "a" } }, { agency: { id: "b" } }]);
+        const a = await builder.fetch({ "agency.id": "a" });
+        const b = await builder.fetch({ "agency.id": "b" });
+
+        await builder.create({ agency: { id: "b" }, hits: 1 });
+        expect(await builder.fetch({ "agency.id": "a" })).toBe(a);
+        expect(await builder.fetch({ "agency.id": "b" })).not.toBe(b);
+
+        await builder.create({ hits: 2 });
+        expect(await builder.fetch({ "agency.id": "a" })).not.toBe(a);
+    });
+});
+
 describe("bounded read cache", () => {
     it("does not refreeze cache hits or share populated/projection/option reads", async () => {
         await CachedCooldowns.create({ key: "a", hits: 1 });
@@ -788,11 +927,53 @@ describe("bounded read cache", () => {
         expect(await CachedCooldowns.fetch({ key: "a" })).toBe(first);
         expect(freeze).not.toHaveBeenCalled();
         freeze.mockRestore();
-        await CachedCooldowns.model!.updateOne({ key: "a" }, { hits: 2 });
+        await CachedCooldowns.model.updateOne({ key: "a" }, { hits: 2 });
         for (const opts of [{ populate: "key" }, { collation: { locale: "en" } }, { lean: {} }]) {
-            expect(await CachedCooldowns.fetch({ key: "a" }, undefined, opts as QueryOptions)).toMatchObject({ hits: 2 });
+            expect(await CachedCooldowns.fetch({ key: "a" }, opts as QueryOptions)).toMatchObject({ hits: 2 });
         }
-        expect(await CachedCooldowns.fetch({ key: "a" }, { hits: 1 })).toMatchObject({ hits: 2 });
+        expect(await CachedCooldowns.fetch({ key: "a" }, { projection: { hits: 1 } })).toMatchObject({ hits: 2 });
+    });
+
+    it("takes a projection in options, bypassing the cache", async () => {
+        await CachedCooldowns.create({ key: "p", hits: 3 });
+        const cached = await CachedCooldowns.fetch({ key: "p" });
+        await CachedCooldowns.model.updateOne({ key: "p" }, { hits: 4 });
+
+        const projected = await CachedCooldowns.fetch({ key: "p" }, { projection: { hits: 1, _id: 0 } });
+        expect(projected).toEqual({ hits: 4 });
+        expectTypeOf(projected).toEqualTypeOf<Readonly<Pick<InferDoc<typeof CachedCooldowns>, "hits">> | null>();
+        expectTypeOf(cached).toEqualTypeOf<Readonly<InferDoc<typeof CachedCooldowns>> | null>();
+        expectTypeOf(cached!).toExtend<InferDoc<typeof CachedCooldowns>>();
+        // @ts-expect-error Cached documents are frozen, so their fields are readonly.
+        expectTypeOf(() => cached!.hits++);
+        expect(await CachedCooldowns.fetchAll({ key: "p" }, { projection: { key: 1, _id: 0 } })).toEqual([{ key: "p" }]);
+        expect(await CachedCooldowns.fetch({ key: "p" })).toBe(cached);
+    });
+
+    it("rejects a cache key outside the definition at compile time and at construction", () => {
+        const definition = { key: String, agency: { id: String } };
+        createMongoSchema("typedCacheKeys", definition, { cache: { key: "agency.id", ttl: 1 } });
+        expect(() =>
+            // @ts-expect-error A typo is not a field of the definition.
+            createMongoSchema("typedCacheKeys", definition, { cache: { key: "kye", ttl: 1 } })
+        ).toThrow('Cache key "kye" does not exist on the typedCacheKeys schema');
+    });
+
+    it("keeps entries whose ttl outlasts a timer delay without re-arming in a loop", async () => {
+        const builder = attach(createMongoSchema("longTtl", { key: String }, { cache: { key: "key", ttl: 2 ** 32 } }));
+        const forever = attach(createMongoSchema("foreverTtl", { key: String }, { cache: { key: "key", ttl: Infinity } }));
+        await builder.insertMany([{ key: "a" }]);
+        await forever.insertMany([{ key: "a" }]);
+        const timer = vi.spyOn(globalThis, "setTimeout");
+        await builder.fetch({ key: "a" });
+        await forever.fetch({ key: "a" });
+        await new Promise(r => setImmediate(r));
+
+        expect(timer.mock.calls.filter(([, delay]) => delay === 2_147_483_647)).toHaveLength(1);
+        expect(Reflect.get(forever, "cacheTimer")).toBeUndefined();
+        expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(1);
+        expect((Reflect.get(forever, "cacheEntries") as Map<string, unknown>).size).toBe(1);
+        clearTimeout(Reflect.get(builder, "cacheTimer"));
     });
 
     it("evicts oldest insertions and expires one-time keys without another read", async () => {
@@ -820,7 +1001,7 @@ describe("bounded read cache", () => {
         "insertMany"
     ] as const)("prevents a pending read from repopulating after %s and from deleting a newer pending read", async write => {
         await CachedCooldowns.create({ key: "a", hits: 1 });
-        const model = CachedCooldowns.model!;
+        const model = CachedCooldowns.model;
         const findOne = model.findOne.bind(model);
         let release!: () => void;
         let started!: () => void;
@@ -842,7 +1023,7 @@ describe("bounded read cache", () => {
         if (write === "bulkWrite")
             await CachedCooldowns.bulkWrite([{ updateOne: { filter: { key: "a" }, update: { hits: 2 } } }]);
         else if (write === "bulkSave") {
-            const doc = await CachedCooldowns.fetch({ key: "a" }, undefined, { lean: false, required: true });
+            const doc = await CachedCooldowns.fetch({ key: "a" }, { lean: false, required: true });
             doc.hits = 2;
             await CachedCooldowns.bulkSave([doc]);
         } else if (write === "insertMany") await CachedCooldowns.insertMany([{ key: "b" }]);
@@ -889,48 +1070,72 @@ describe("bounded read cache", () => {
         expect(await CachedCooldowns.fetch({ key: "a" })).toBeNull();
         expect(await CachedCooldowns.fetch({ key: "b" })).toMatchObject({ hits: 1 });
     });
+
+    it("serves exists() from a warm cache entry without querying MongoDB, and bypasses cache for misses or transactions", async () => {
+        await CachedCooldowns.create({ key: "warm", hits: 1 });
+        await CachedCooldowns.fetch({ key: "warm" });
+        const spy = vi.spyOn(CachedCooldowns.model, "exists");
+        try {
+            expect(await CachedCooldowns.exists({ key: "warm" })).toBe(true);
+            expect(spy).not.toHaveBeenCalled();
+
+            expect(await CachedCooldowns.exists({ key: "missing" })).toBe(false);
+            expect(spy).toHaveBeenCalledOnce();
+
+            await useTransaction(async () => {
+                expect(await CachedCooldowns.exists({ key: "warm" })).toBe(true);
+            });
+            expect(spy).toHaveBeenCalledTimes(2);
+
+            // An in-flight fetch coalesces with exists() so no second DB query fires.
+            await CachedCooldowns.create({ key: "inflight", hits: 1 });
+            const fetchPromise = CachedCooldowns.fetch({ key: "inflight" });
+            const existsPromise = CachedCooldowns.exists({ key: "inflight" });
+            const [fetched, exists] = await Promise.all([fetchPromise, existsPromise]);
+            expect(fetched).toMatchObject({ key: "inflight" });
+            expect(exists).toBe(true);
+            expect(spy).toHaveBeenCalledTimes(2);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it("resets its client, model, and cache when the owning Vimcord client is destroyed", async () => {
+        const builder = createMongoSchema("rebound", { key: String }, { cache: { key: "key", ttl: 60_000 } });
+        const firstClient = new Vimcord({ intents: [], banner: false });
+        vi.spyOn(Vimcord, "getInstance").mockReturnValue(firstClient);
+        vi.spyOn(firstClient.plugins, "get").mockReturnValue(plugin);
+
+        try {
+            await builder.create({ key: "a" });
+            await builder.fetch({ key: "a" });
+            expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(1);
+
+            await firstClient.destroy();
+            expect(Reflect.get(builder, "client")).toBeNull();
+            expect(Reflect.get(builder, "compiledModel")).toBeNull();
+            expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(0);
+        } finally {
+            if (Vimcord.getInstance() === firstClient) await firstClient.destroy();
+        }
+    });
+
+    it("allows omitting filter on fetchLatest and supports required: true", async () => {
+        const builder = attach(createMongoSchema("latestOptional", { key: String }, { timestamps: true }));
+        await builder.deleteAll({});
+        expect(await builder.fetchLatest()).toBeNull();
+        await expect(builder.fetchLatest(undefined, { required: true })).rejects.toThrow(DocumentNotFoundError);
+
+        await builder.create({ key: "first" });
+        await new Promise(r => setTimeout(r, 15));
+        await builder.create({ key: "second" });
+        const latest = await builder.fetchLatest(undefined, { required: true });
+        expectTypeOf(latest).toEqualTypeOf<InferDoc<typeof builder>>();
+        expect(latest.key).toBe("second");
+    });
 });
 
-describe("cursor pagination and explicit write APIs", () => {
-    it.each([1, -1] as const)("pages through ties in direction %s without counting or skipping", async direction => {
-        await Cooldowns.insertMany(Array.from({ length: 7 }, (_, i) => ({ key: String(i), hits: Math.floor(i / 3) })));
-        const expected = await Cooldowns.fetchAll({}, undefined, { sort: { hits: direction, _id: direction } });
-        const count = vi.spyOn(Cooldowns.model!, "countDocuments");
-        const seen: string[] = [];
-        let after: { value: unknown; id: (typeof expected)[0]["_id"] } | undefined;
-        for (;;) {
-            const result = await Cooldowns.paginateCursor({}, { path: "hits", direction, limit: 2, after });
-            seen.push(...result.docs.map(d => d.key));
-            if (!result.hasNext) break;
-            after = result.nextCursor!;
-        }
-        expect(seen).toEqual(expected.map(d => d.key));
-        expect(count).not.toHaveBeenCalled();
-        count.mockRestore();
-        const numbered = await Cooldowns.paginate({}, undefined, { page: 2, limit: 2 });
-        expect(numbered).toMatchObject({ total: 7, pages: 4, hasNext: true });
-    });
-
-    it("uses stored sort values for hydrated cursors instead of transformed getters", async () => {
-        const builder = attach(
-            createMongoSchema("cursorGetters", {
-                key: String,
-                hits: { type: Number, get: (n: number) => n + 1000 }
-            })
-        );
-        builder.schema.index({ hits: 1, _id: 1 });
-        await builder.insertMany(Array.from({ length: 6 }, (_, i) => ({ key: String(i), hits: Math.floor(i / 2) })));
-        const first = await builder.paginateCursor({}, { path: "hits", limit: 2, lean: false });
-        expect(first.docs[0]?.hits).toBe(1000);
-        expect(first.nextCursor?.value).toBe(0);
-        const second = await builder.paginateCursor({}, { path: "hits", limit: 2, lean: false, after: first.nextCursor! });
-        expect(second.docs.map(d => d.key)).toEqual(["2", "3"]);
-        expect(second.nextCursor?.value).toBe(1);
-        const last = await builder.paginateCursor({}, { path: "hits", limit: 2, lean: false, after: second.nextCursor! });
-        expect(last.docs.map(d => d.key)).toEqual(["4", "5"]);
-        expect(last.hasNext).toBe(false);
-    });
-
+describe("explicit write APIs", () => {
     it("validates insertMany without save hooks and uses updateOne query middleware", async () => {
         const builder = attach(createMongoSchema("middleware", { key: { type: String, required: true } }));
         const saved = vi.fn();
@@ -967,7 +1172,7 @@ describe("cursor pagination and explicit write APIs", () => {
             saves();
         });
         await builder.create({ key: "taken", other: "taken" });
-        await builder.model!.init();
+        await builder.model.init();
         let attempt = 0;
         await builder.createUnique("key", { other: "new" }, () => (attempt++ ? "new" : "taken"));
         expect(saves).toHaveBeenCalledTimes(3);
@@ -994,9 +1199,9 @@ describe("cursor pagination and explicit write APIs", () => {
 
     it("does not retry a compound index containing the generated path", async () => {
         const builder = attach(createMongoSchema("compoundUnique", { key: String, guild: String }));
-        builder.schema.index({ key: 1, guild: 1 }, { unique: true });
+        builder.index({ key: 1, guild: 1 }, { unique: true });
         await builder.create({ key: "taken", guild: "same" });
-        await builder.model!.init();
+        await builder.model.init();
         const generate = vi.fn(() => "taken");
 
         await expect(builder.createUnique("key", { guild: "same" }, generate)).rejects.toMatchObject({

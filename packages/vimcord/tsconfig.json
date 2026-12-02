@@ -3,8 +3,9 @@
     "compilerOptions": {
         "rootDir": "./src",
         "outDir": "./dist",
+        "stripInternal": true,
         "paths": { "@/*": ["./src/*"] }
     },
     "include": ["src"],
-    "exclude": ["tsup.config.ts", "dist", "node_modules"]
+    "exclude": ["tsdown.config.ts", "dist", "node_modules"]
 }

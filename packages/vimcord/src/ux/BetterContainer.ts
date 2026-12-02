@@ -1,5 +1,4 @@
 import type {
-    ActionRowBuilder,
     APIContainerComponent,
     APIThumbnailComponent,
     ButtonComponentData,
@@ -7,119 +6,90 @@ import type {
     Message,
     MessageActionRowComponentBuilder
 } from "discord.js";
-import type { DynaSendOptions, RequiredDynaSendOptions, SendHandler } from "./dynaSend.js";
+import type { BetterEmbedDescriptionLine } from "./betterEmbed.js";
+import type {
+    DynaSendOptions,
+    InteractionBasedSendHandler,
+    MessageReturningSendOptions,
+    MessageSendHandler,
+    RequiredDynaSendOptions,
+    SendHandler,
+    SentMessage,
+    TriggeredMessage
+} from "./dynaSend.js";
 
-import { ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, resolveColor, ThumbnailBuilder } from "discord.js";
-import { addMessageFlag, dynaSend } from "./dynaSend.js";
-import { resolveGlobalEmbedColor } from "./uxConfig.js";
+import {
+    ButtonBuilder,
+    ButtonStyle,
+    ComponentType,
+    ContainerBuilder,
+    MessageFlags,
+    resolveColor,
+    ThumbnailBuilder
+} from "discord.js";
+import { addMessageFlag, chunkIntoRows, dynaSend, toSendableComponents } from "./dynaSend.js";
+import { joinLines } from "./shared.js";
+import { resolveEmbedColor, resolveUxColor } from "./uxConfig.js";
 
+/** Initial appearance of a Components V2 container. */
 export interface BetterContainerOptions {
-    /** Accent color, random color choices, or null to clear it. */
+    /** Accent color, random pool, or null for no accent. @default UX config's environment embed color */
     color?: ColorResolvable | ColorResolvable[] | null;
 }
 
+/** Media URLs with optional description and spoiler display. */
 export interface BetterContainerMediaItem {
     /** Media URL or URLs to add. */
     url: string | string[];
-    /** Whether the media should be marked as a spoiler. */
+    /** Marks the media as a spoiler. @default false */
     spoiler?: boolean;
     /** Media description. */
     description?: string;
 }
 
-export interface BetterContainerSectionOptions {
+/** Section text and its required button or thumbnail accessory. */
+export type BetterContainerSectionOptions = {
     /** Text content or lines for the section body. */
-    text?: string | (string | null | undefined)[];
-    /** Button accessory data. */
-    button?: Partial<ButtonComponentData>;
-    /** Thumbnail accessory data. */
-    thumbnail?: Partial<APIThumbnailComponent>;
-}
+    text: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[];
+} & (
+    | {
+          /** Button accessory as a builder or data object. */
+          button: ButtonBuilder | Partial<ButtonComponentData>;
+          thumbnail?: never;
+      }
+    | {
+          /** Thumbnail accessory as a URL or thumbnail data. */
+          thumbnail: string | Partial<APIThumbnailComponent>;
+          button?: never;
+      }
+);
 
+/** Separator visibility and vertical spacing. */
 export interface BetterContainerSeparatorOptions {
-    /** Whether to render the separator divider. */
+    /** Displays a visible separator line. @default true */
     divider?: boolean;
-    /** Separator spacing size. */
+    /** Vertical spacing around the separator. @default 1 */
     spacing?: number;
 }
 
-interface BetterContainerState {
-    color: ColorResolvable | ColorResolvable[] | null;
-}
-
-function normalizeText(text: string | (string | null | undefined)[]): string {
-    if (!Array.isArray(text)) return text;
-    return text.filter(line => line != null).join("\n");
-}
-
+/** Builds Components V2 containers and sends them through Discord targets. */
 export class BetterContainer {
-    private container = new ContainerBuilder();
-    private data: BetterContainerState;
+    private readonly container = new ContainerBuilder();
 
     constructor(options: BetterContainerOptions = {}) {
-        this.data = {
-            color: options.color === undefined ? resolveGlobalEmbedColor() : options.color
-        };
-
-        this.build();
+        this.setColor(options.color === undefined ? resolveEmbedColor() : options.color);
     }
 
-    private resolveColor(): number | null {
-        if (this.data.color === null) return null;
-
-        const color = Array.isArray(this.data.color)
-            ? (this.data.color[Math.floor(Math.random() * this.data.color.length)] ?? null)
-            : this.data.color;
-
-        if (color === null) return null;
-        return resolveColor(color);
-    }
-
-    private build(): void {
-        const color = this.resolveColor();
-        if (color === null) {
-            this.container.clearAccentColor();
-            return;
-        }
-
-        this.container.setAccentColor(color);
-    }
-
-    /**
-     * Creates a new BetterContainer with an independent copy of this container's components (text, media,
-     * sections, action rows) and color, with optional color override. Mutating the clone never mutates this container.
-     * @param overrides Data to override on the cloned container
-     */
-    clone(overrides: Partial<BetterContainerOptions> = {}): BetterContainer {
-        const cloned = new BetterContainer({ color: overrides.color === undefined ? this.data.color : overrides.color });
-        cloned.container = new ContainerBuilder(this.toJSON());
-        cloned.build();
-        return cloned;
-    }
-
-    /**
-     * Converts the container into Discord API container JSON.
-     */
+    /** Serializes the container to Discord API JSON. */
     toJSON(): APIContainerComponent {
-        this.build();
         return this.container.toJSON();
     }
 
-    /**
-     * Returns the underlying Discord.js container builder.
-     */
-    toBuilder(): ContainerBuilder {
-        this.build();
-        return this.container;
-    }
-
-    /**
-     * Sets the container accent color.
-     * @param color Color, random color choices, or null to clear it
-     */
+    /** Sets the accent color (choosing once from an array), or clears it with `null`. */
     setColor(color: ColorResolvable | ColorResolvable[] | null): this {
-        this.data.color = color;
-        this.build();
+        const resolved = resolveUxColor(color);
+        if (resolved === null) this.container.clearAccentColor();
+        else this.container.setAccentColor(resolveColor(resolved));
         return this;
     }
 
@@ -128,10 +98,7 @@ export class BetterContainer {
         return this.setColor(null);
     }
 
-    /**
-     * Adds a separator component.
-     * @param options Separator options
-     */
+    /** Adds a separator component with optional divider and spacing. */
     addSeparator(options: BetterContainerSeparatorOptions = {}): this {
         this.container.addSeparatorComponents(separator => {
             if (options.divider !== undefined) separator.setDivider(options.divider);
@@ -142,20 +109,16 @@ export class BetterContainer {
         return this;
     }
 
-    /**
-     * Adds a text display component.
-     * @param text Text content or lines to add
-     */
-    addText(text: string | (string | null | undefined)[]): this {
-        this.container.addTextDisplayComponents(display => display.setContent(normalizeText(text)));
+    /** Adds a text display component, skipping empty or falsey-only input. */
+    addText(text: BetterEmbedDescriptionLine | BetterEmbedDescriptionLine[]): this {
+        const content = joinLines(text);
+        if (content) this.container.addTextDisplayComponents(display => display.setContent(content));
         return this;
     }
 
-    /**
-     * Adds a media gallery component.
-     * @param media Media items to add
-     */
+    /** Adds a media gallery component. */
     addMedia(...media: BetterContainerMediaItem[]): this {
+        if (!media.length) return this;
         this.container.addMediaGalleryComponents(gallery => {
             for (const item of media) {
                 const urls = Array.isArray(item.url) ? item.url : [item.url];
@@ -176,22 +139,25 @@ export class BetterContainer {
         return this;
     }
 
-    /**
-     * Adds a section with optional text and accessory.
-     * @param options Section options
-     */
+    /** Adds a section with text and a button or thumbnail accessory. */
     addSection(options: BetterContainerSectionOptions): this {
         this.container.addSectionComponents(section => {
             // --- Text ---
-            if (options.text) {
-                section.addTextDisplayComponents(display => display.setContent(normalizeText(options.text ?? "")));
-            }
+            const text = joinLines(options.text);
+            if (text) section.addTextDisplayComponents(display => display.setContent(text));
 
             // --- Accessory ---
-            if (options.thumbnail) section.setThumbnailAccessory(new ThumbnailBuilder(options.thumbnail));
-            if (options.button) {
+            const { thumbnail, button } = options;
+            if (thumbnail) {
+                section.setThumbnailAccessory(
+                    new ThumbnailBuilder(typeof thumbnail === "string" ? { media: { url: thumbnail } } : thumbnail)
+                );
+            }
+            if (button) {
                 section.setButtonAccessory(
-                    new ButtonBuilder({ style: ButtonStyle.Secondary, ...options.button } as ButtonComponentData)
+                    button instanceof ButtonBuilder
+                        ? button
+                        : new ButtonBuilder({ style: ButtonStyle.Secondary, ...button } as ButtonComponentData)
                 );
             }
 
@@ -201,30 +167,47 @@ export class BetterContainer {
         return this;
     }
 
-    /**
-     * Adds action rows to the container.
-     * @param rows Action rows to add
-     */
-    addActionRow(...rows: ActionRowBuilder<MessageActionRowComponentBuilder>[]): this {
-        this.container.addActionRowComponents(...rows);
+    /** Adds an action row of buttons (split into rows of 5) or a single select menu. */
+    addRow(...components: MessageActionRowComponentBuilder[]): this {
+        const buttons = components.filter(c => c.data.type === ComponentType.Button).length;
+        if (buttons && buttons < components.length) {
+            throw new Error("[BetterContainer] A row cannot mix buttons and select menus");
+        }
+        if (!buttons && components.length > 1) throw new Error("[BetterContainer] A row can only hold one select menu");
+
+        this.container.addActionRowComponents(chunkIntoRows(components));
         return this;
     }
 
-    /**
-     * Sends this container through dynaSend.
-     * @param handler Discord object to send through
-     * @param options Additional dynaSend options
-     */
-    send(handler: SendHandler, options: DynaSendOptions = {}): Promise<Message | null> {
-        this.build();
-
-        const sendOptions: RequiredDynaSendOptions = {
+    private toSendOptions(options: DynaSendOptions): RequiredDynaSendOptions {
+        return {
             ...options,
-            withResponse: options.withResponse ?? true,
-            components: [this.container, ...(options.components ?? [])],
+            components: [this, ...toSendableComponents(options.components)],
             flags: addMessageFlag(options.flags, MessageFlags.IsComponentsV2)
         };
+    }
 
-        return dynaSend(handler, sendOptions);
+    /** Sends this container via `dynaSend`; fresh interaction replies return `null` unless `withResponse: true`. */
+    send(
+        handler: Message,
+        options: DynaSendOptions & {
+            method: "edit";
+        }
+    ): Promise<Message>;
+    send<T extends MessageSendHandler>(handler: T, options?: DynaSendOptions): Promise<SentMessage<T>>;
+    send<T extends SendHandler>(handler: T, options: DynaSendOptions & MessageReturningSendOptions): Promise<SentMessage<T>>;
+    send<T extends SendHandler>(handler: T, options?: DynaSendOptions): Promise<SentMessage<T> | null>;
+    send(handler: SendHandler, options: DynaSendOptions = {}): Promise<Message | null> {
+        return dynaSend(handler, this.toSendOptions(options));
+    }
+
+    /** Sends this container as a follow-up to an interaction. */
+    followUp(interaction: InteractionBasedSendHandler, options: DynaSendOptions = {}): Promise<TriggeredMessage> {
+        return dynaSend(interaction, { ...this.toSendOptions(options), method: "followUp" });
+    }
+
+    /** Edits a message or interaction reply to display this container. */
+    edit(target: InteractionBasedSendHandler | Message, options: DynaSendOptions = {}): Promise<Message> {
+        return dynaSend(target, { ...this.toSendOptions(options), method: "edit" });
     }
 }

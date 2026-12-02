@@ -2,7 +2,7 @@ import type { CLICommand } from "../types.js";
 
 import { getVimcordPackageVersion } from "@/utils/packageVersion.js";
 import { hasCLIFlag } from "../parser.js";
-import { requireCLIClient } from "./helpers.js";
+import { rejectUnknownFlags, requireCLIClient } from "./helpers.js";
 
 export function createGeneralCLICommands(): CLICommand[] {
     return [
@@ -53,8 +53,8 @@ export function createGeneralCLICommands(): CLICommand[] {
             requiresClient: false,
             execute: ({ logger, client, flags }) => {
                 const data = {
-                    application: client?.$name ?? null,
-                    applicationVersion: client?.$version ? `v${client.$version}` : null,
+                    application: client?.name ?? null,
+                    applicationVersion: client?.version ? `v${client.version}` : null,
                     vimcordVersion: `v${getVimcordPackageVersion()}`,
                     node: process.version
                 };
@@ -64,8 +64,8 @@ export function createGeneralCLICommands(): CLICommand[] {
                 else {
                     logger.fields([
                         ["Application", data.application ?? "No client attached"],
-                        ["App version", data.applicationVersion ? `v${data.applicationVersion}` : "—"],
-                        ["Vimcord", `v${data.vimcordVersion}`],
+                        ["App version", data.applicationVersion ?? "—"],
+                        ["Vimcord", data.vimcordVersion],
                         ["Node", data.node]
                     ]);
                 }
@@ -94,7 +94,7 @@ export function createGeneralCLICommands(): CLICommand[] {
                             { key: "status", label: "Status" },
                             { key: "description", label: "Description" }
                         ],
-                        plugins
+                        plugins.map(p => ({ ...p, version: p.version ?? "—", description: p.description ?? "—" }))
                     );
                 }
             }
@@ -137,14 +137,10 @@ export function createGeneralCLICommands(): CLICommand[] {
             description: "Destroys the attached client and stops the CLI.",
             usage: "/exit --confirm",
             requiresClient: false,
-            execute: async ({ cli, logger, flags }) => {
+            execute: async context => {
+                const { cli, logger, flags } = context;
                 const client = cli.getClient();
-                const unknownFlags = Array.from(flags.keys()).filter(flag => flag !== "confirm");
-                if (unknownFlags.length) {
-                    throw new Error(
-                        `Unknown flag${unknownFlags.length === 1 ? "" : "s"}: ${unknownFlags.map(flag => `--${flag}`).join(", ")}`
-                    );
-                }
+                rejectUnknownFlags(context, ["confirm"]);
                 if ((flags.get("confirm") ?? []).length) throw new Error("--confirm does not accept a value");
                 if (!hasCLIFlag(flags, "confirm")) {
                     logger.header("Exit", client);

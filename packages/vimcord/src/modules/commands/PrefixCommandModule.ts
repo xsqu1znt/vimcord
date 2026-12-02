@@ -1,26 +1,26 @@
 import type {
     CommandModuleArgs,
     CommandModuleContext,
-    CommandModuleOptions,
-    PrefixCommandModuleSubcommand
+    CommandModuleHookContext,
+    PrefixCommandModuleOptions,
+    ResolvedPrefixSubcommand
 } from "@/abstracts/index.js";
 import type { Vimcord } from "@/client/index.js";
 
 import { AbstractCommandModule, CommandModuleType } from "@/abstracts/index.js";
+import { warnUnrecognizedAccessKeys } from "@/commands/commandPermissions.js";
 import { ModuleError } from "@/errors/ModuleError.js";
-
-type PrefixCommandModuleOptions = Omit<CommandModuleOptions<CommandModuleType.Prefix>, "execute"> & {
-    execute?: CommandModuleOptions<CommandModuleType.Prefix>["execute"];
-};
 
 const WHITESPACE = /\s+/;
 
 /** Indexes names and aliases once so dispatch remains a pair of map lookups. */
 function buildSubcommands(options: PrefixCommandModuleOptions) {
-    const subcommands = new Map<string, PrefixCommandModuleSubcommand>();
+    const subcommands = new Map<string, ResolvedPrefixSubcommand>();
     const names = new Map<string, string>();
 
-    for (const [key, subcommand] of Object.entries(options.subcommands ?? {})) {
+    for (const [key, subcommand] of Object.entries<ResolvedPrefixSubcommand>(
+        (options.subcommands ?? {}) as Record<string, ResolvedPrefixSubcommand>
+    )) {
         const name = key.trim().toLowerCase();
         for (const token of [name, ...(subcommand.aliases ?? [])]) {
             const trigger = token.trim().toLowerCase();
@@ -31,6 +31,7 @@ function buildSubcommands(options: PrefixCommandModuleOptions) {
             }
             names.set(trigger, name);
         }
+        warnUnrecognizedAccessKeys(options.name, subcommand.access, name);
         subcommands.set(name, subcommand);
     }
 
@@ -40,31 +41,42 @@ function buildSubcommands(options: PrefixCommandModuleOptions) {
     return { subcommands, names };
 }
 
+/** Prefix-triggered text command with optional aliases and subcommands. */
 export class PrefixCommandModule extends AbstractCommandModule<CommandModuleType.Prefix> {
     override type: CommandModuleType.Prefix = CommandModuleType.Prefix;
     override moduleType: string = "Command:Prefix";
+    /** Lowercase aliases that also trigger this command. */
     readonly aliases: string[];
-    readonly subcommands: Map<string, PrefixCommandModuleSubcommand>;
+    /** Subcommand handlers keyed by lowercase canonical name. */
+    readonly subcommands: Map<string, ResolvedPrefixSubcommand>;
 
     private readonly subcommandNames: Map<string, string>;
+    private readonly hasParentHandler: boolean;
 
     constructor(options: PrefixCommandModuleOptions) {
         const { subcommands, names } = buildSubcommands(options);
+        const execute = options.execute as ((ctx: CommandModuleContext<CommandModuleType.Prefix>) => unknown) | undefined;
         super({
             ...options,
             execute: ctx => {
                 const subcommand = ctx.subcommand ? this.subcommands.get(ctx.subcommand) : undefined;
-                return subcommand ? subcommand.handler(ctx) : options.execute?.call(this, ctx);
+                return subcommand ? subcommand.execute(ctx) : execute?.call(this, ctx);
             }
         });
         this.aliases = options.aliases?.map(alias => alias.toLowerCase()) ?? [];
         this.subcommands = subcommands;
         this.subcommandNames = names;
-        this.directExecution = new.target === PrefixCommandModule && Boolean(this.name);
+        this.indexSubcommandRestrictions(subcommands);
+        this.hasParentHandler = Boolean(execute);
     }
 
     protected override validate(): boolean {
         return Boolean(this.name);
+    }
+
+    protected override findUnknownRoute(ctx: CommandModuleHookContext<CommandModuleType.Prefix>): string | undefined {
+        if (ctx.subcommand || this.hasParentHandler) return undefined;
+        return ctx.args[0]?.toLowerCase() ?? "";
     }
 
     protected override createModuleCTX(
@@ -76,24 +88,26 @@ export class PrefixCommandModule extends AbstractCommandModule<CommandModuleType
         const tokenEnd = this.subcommands.size ? strippedContent.search(WHITESPACE) : -1;
         const token = tokenEnd < 0 ? strippedContent : strippedContent.slice(0, tokenEnd);
         const subcommand = this.subcommands.size ? (this.subcommandNames.get(token.toLowerCase()) ?? null) : null;
-        const messageContent = subcommand ? strippedContent.slice(token.length).trimStart() : strippedContent;
+        const content = subcommand ? strippedContent.slice(token.length).trimStart() : strippedContent;
+
+        let parsedArgs: string[] | undefined;
+        let parsedLowerArgs: string[] | undefined;
+        const getArgs = () => (parsedArgs ??= content ? content.split(WHITESPACE) : []);
 
         return {
             client,
+            user: message.author,
             message,
-            messageContent,
+            content,
             subcommand,
             prefix: args[1],
             trigger: args[2],
-            splitContent: options => {
-                if (!messageContent) return [];
-                if (!options) return messageContent.split(WHITESPACE);
-                const normalizedContent = options.uppercase
-                    ? messageContent.toUpperCase()
-                    : options.lowercase
-                      ? messageContent.toLowerCase()
-                      : messageContent;
-                return normalizedContent.split(options.separator ?? WHITESPACE).filter(Boolean);
+            // Most commands read neither, so don't split on every message.
+            get args() {
+                return getArgs();
+            },
+            get lowerArgs() {
+                return (parsedLowerArgs ??= getArgs().map(arg => arg.toLowerCase()));
             }
         };
     }

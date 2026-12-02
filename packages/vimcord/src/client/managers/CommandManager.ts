@@ -1,4 +1,5 @@
-import type { Interaction, Message, RESTPostAPIApplicationCommandsJSONBody } from "discord.js";
+import type { GuildResolvable, Interaction, Message, RESTPostAPIApplicationCommandsJSONBody } from "discord.js";
+import type { AbstractModule } from "@/abstracts/AbstractModule.js";
 import type { CommandModuleType } from "@/abstracts/index.js";
 import type {
     MessageContextCommandModule,
@@ -11,6 +12,7 @@ import type { ApplicationCommandRegistrationScope, RemoteApplicationCommand } fr
 import type { CommandFilter } from "./BaseCommandManager.js";
 
 import { Routes } from "discord.js";
+import { matchesEnvironment } from "@/abstracts/AbstractModule.js";
 import { mapWithConcurrency } from "@/utils/arr.js";
 import { resolveGuildId } from "@/utils/clientUtils.js";
 import {
@@ -28,14 +30,25 @@ interface PreparedCommand {
     signature: string;
 }
 
+interface SyncResult {
+    created: number;
+    updated: number;
+    unchanged: number;
+    deleted: number;
+}
+
+type CommandPrefixResult = string | string[] | null;
+
+/** Static prefix, list of prefixes, or per-message resolver (returning `null` ignores the message). */
+export type CommandPrefix = string | string[] | ((message: Message) => CommandPrefixResult | Promise<CommandPrefixResult>);
+
 export interface CommandRoutingOptions extends DispatchMessageOptions {
-    /** Message prefixes to listen for. Omit to listen only for application commands. */
-    prefixes?: string[];
+    /** Omit to listen only for application commands. */
+    prefix?: CommandPrefix;
 }
 
 export interface DispatchMessageOptions {
-    /** Treat a mention of the bot as a prefix.
-     * @default false */
+    /** Treat a mention of the bot as a prefix. @default false */
     allowMention?: boolean;
 }
 
@@ -44,69 +57,98 @@ const COMMAND_MANAGER_LOGGER = "CommandManager";
 const PREFIX_TRIGGER = /\S+/g;
 const GUILD_SYNC_CONCURRENCY = 5;
 
-export class PrefixCommandManager extends BaseCommandManager<CommandModuleType.Prefix, PrefixCommandModule> {
-    private readonly aliases = new Map<string, PrefixCommandModule[]>();
+/** Whether a push covers every loaded command, which is the only time it may delete remote commands. */
+function isUnfiltered(filter: CommandFilter): boolean {
+    return !filter.names?.length && !filter.category && !filter.tag;
+}
 
+/** The guild IDs a command's `registration.guilds` names, or null when it names none. */
+function getRegistrationGuildIds(guilds: GuildResolvable[] | undefined): Set<string> | null {
+    if (!guilds?.length) return null;
+    return new Set(guilds.map(resolveGuildId).filter((id): id is string => id !== null));
+}
+
+/** Whether a module can run in this process. Sync pushes only these, so a full sync prunes the rest from Discord. */
+function canRun(module: Pick<AbstractModule, "enabled" | "environment">, devMode: boolean): boolean {
+    return module.enabled && matchesEnvironment(module.environment, devMode);
+}
+
+function formatSyncResult(result: SyncResult): string {
+    return `╰ ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged, ${result.deleted} deleted`;
+}
+
+export class PrefixCommandManager extends BaseCommandManager<CommandModuleType.Prefix, PrefixCommandModule> {
     constructor(client: Vimcord) {
         super(client);
-        this.indexes.set("alias", { key: m => m.aliases, map: this.aliases, isArray: true });
+        this.indexes.set("alias", { key: m => m.aliases, map: new Map(), isArray: true });
+    }
+
+    protected override triggersOf(command: PrefixCommandModule): string[] {
+        return [command.name.toLowerCase(), ...command.aliases];
     }
 
     getByTrigger(trigger: string): PrefixCommandModule | undefined {
-        return this.getByName(trigger) ?? this.aliases.get(trigger.toLowerCase())?.[0];
+        return this.getByName(trigger) ?? this.getIndex("alias", trigger.toLowerCase(), true)[0];
     }
 }
 
-export class SlashCommandManager extends BaseCommandManager<CommandModuleType.Slash, SlashCommandModule> {}
-
-export class MessageContextCommandManager extends BaseCommandManager<
-    CommandModuleType.MessageContext,
-    MessageContextCommandModule
-> {}
-
-export class UserContextCommandManager extends BaseCommandManager<CommandModuleType.UserContext, UserContextCommandModule> {}
-
 export class CommandManager {
     readonly prefix: PrefixCommandManager;
-    readonly slash: SlashCommandManager;
-    readonly context: { message: MessageContextCommandManager; user: UserContextCommandManager };
+    readonly slash: BaseCommandManager<CommandModuleType.Slash, SlashCommandModule>;
+    readonly context: {
+        message: BaseCommandManager<CommandModuleType.MessageContext, MessageContextCommandModule>;
+        user: BaseCommandManager<CommandModuleType.UserContext, UserContextCommandModule>;
+    };
 
-    private interactionListener: ((interaction: Interaction) => Promise<boolean>) | undefined;
-    private messageListener: ((message: Message) => Promise<boolean>) | undefined;
+    private interactionListener: ((interaction: Interaction) => Promise<boolean> | boolean) | undefined;
+    private messageListener: ((message: Message) => Promise<boolean> | boolean) | undefined;
     private cachedMentionUserId: string | undefined;
     private cachedMentionPrefixes: string[] = [];
 
     constructor(readonly client: Vimcord) {
         this.prefix = new PrefixCommandManager(client);
-        this.slash = new SlashCommandManager(client);
-        this.context = { message: new MessageContextCommandManager(client), user: new UserContextCommandManager(client) };
+        this.slash = new BaseCommandManager(client);
+        this.context = { message: new BaseCommandManager(client), user: new BaseCommandManager(client) };
     }
 
     /**
-     * Connects Discord events directly to command dispatch. Calling again replaces this manager's listeners.
-     * @param options Prefixes and mention handling; application commands are always enabled.
+     * Connects Discord events directly to command dispatch.
+     * @internal `login()` installs these from the `prefix` and `allowMention` client options.
      */
-    mount(options: CommandRoutingOptions = {}): void {
-        this.unmount();
+    installListeners(options: CommandRoutingOptions = {}): void {
+        this.removeListeners();
         this.interactionListener = this.dispatchInteraction.bind(this);
         this.client.on("interactionCreate", this.interactionListener);
-        if (!options.prefixes?.length && !options.allowMention) return;
-        this.messageListener = message => this.dispatchMessage(message, options.prefixes ?? [], options);
+
+        const { prefix } = options;
+        if (typeof prefix === "function") {
+            this.messageListener = message => this.dispatchWithResolver(message, prefix, options);
+        } else if (prefix?.length || options.allowMention) {
+            const prefixes = typeof prefix === "string" ? [prefix] : (prefix ?? []);
+            this.messageListener = message => this.dispatchMessage(message, prefixes, options);
+        } else {
+            if (this.prefix.getAll().length) {
+                this.client.logger.warn(
+                    `[${COMMAND_MANAGER_LOGGER}] Prefix commands are loaded, but neither 'prefix' nor 'allowMention' is set, so they can never run.`
+                );
+            }
+            return;
+        }
         this.client.on("messageCreate", this.messageListener);
     }
 
-    /** Removes only the Discord event listeners installed by this manager. */
-    unmount(): void {
+    /**
+     * Removes only the Discord event listeners installed by this manager.
+     * @internal `destroy()` calls this.
+     */
+    removeListeners(): void {
         if (this.interactionListener) this.client.off("interactionCreate", this.interactionListener);
         if (this.messageListener) this.client.off("messageCreate", this.messageListener);
         this.interactionListener = undefined;
         this.messageListener = undefined;
     }
 
-    /**
-     * Returns slash and context commands that match the provided filter.
-     * @param options Filter options.
-     */
+    /** Returns slash and context commands matching the optional filter. */
     getAllAppCommands(
         options: CommandFilter = {}
     ): (SlashCommandModule | MessageContextCommandModule | UserContextCommandModule)[] {
@@ -117,28 +159,22 @@ export class CommandManager {
         ];
     }
 
-    /**
-     * Returns context commands that match the provided filter.
-     * @param options Filter options.
-     */
+    /** Returns context commands matching the optional filter. */
     getAllContextCommands(options: CommandFilter = {}): (MessageContextCommandModule | UserContextCommandModule)[] {
         return [...this.context.message.getAll(options), ...this.context.user.getAll(options)];
     }
 
-    /**
-     * Pushes app commands to the bot application.
-     * @param options Filter options.
-     * @returns Whether command synchronization completed.
-     */
+    /** Pushes global app commands to Discord. Unfiltered calls also prune stale remote global commands. */
     async push(options: CommandFilter = {}): Promise<boolean> {
         const client = await this.getReadyClient("push app commands");
         if (!client) return false;
+        const prune = isUnfiltered(options);
 
         // --- Command Payloads ---
         const commands = this.getAllAppCommands(options)
-            .filter(command => command.registration.global !== false)
+            .filter(command => command.registration.global && canRun(command, this.client.devMode))
             .map(command => this.prepareCommand(command.builder.toJSON(), "global"));
-        if (!commands.length) {
+        if (!commands.length && !prune) {
             this.client.logger.module(COMMAND_MANAGER_LOGGER, "✖ There are no app commands to push");
             return false;
         }
@@ -149,24 +185,20 @@ export class CommandManager {
         );
 
         // --- Remote Sync ---
-        const existing = (await client.rest.get(Routes.applicationCommands(client.user.id))) as RemoteApplicationCommand[];
-        const result = await this.upsertApplicationCommands(commands, existing, {
+        const collectionRoute = Routes.applicationCommands(client.user.id);
+        const existing = (await client.rest.get(collectionRoute)) as RemoteApplicationCommand[];
+        const result = await this.syncRemoteCommands(commands, existing, {
             scope: "global",
-            createRoute: Routes.applicationCommands(client.user.id),
-            editRoute: commandId => Routes.applicationCommand(client.user.id, commandId)
+            collectionRoute,
+            commandRoute: commandId => Routes.applicationCommand(client.user.id, commandId),
+            prune
         });
         this.client.logger.module(COMMAND_MANAGER_LOGGER, "🗸 Pushed app commands");
-        this.client.logger.module(
-            COMMAND_MANAGER_LOGGER,
-            `╰ ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged`
-        );
+        this.client.logger.module(COMMAND_MANAGER_LOGGER, formatSyncResult(result));
         return true;
     }
 
-    /**
-     * Pulls app commands from the bot application.
-     * @returns Whether command removal completed.
-     */
+    /** Clears all global app commands from Discord. */
     async pull(): Promise<boolean> {
         const client = await this.getReadyClient("pull app commands");
         if (!client) return false;
@@ -177,70 +209,71 @@ export class CommandManager {
         return true;
     }
 
-    /**
-     * Pushes app commands to each guild the bot application is in.
-     * @param options Filter options.
-     * @returns Whether command synchronization completed.
-     */
+    /** Pushes app commands to explicit `guilds`, or to each guild named in `registration.guilds`. Unfiltered calls prune stale remote commands per guild. */
     async pushByGuild(options: CommandFilter & { guilds?: string[] } = {}): Promise<boolean> {
         const client = await this.getReadyClient("push app commands by guild");
         if (!client) return false;
+        const prune = isUnfiltered(options);
+        const explicit = Boolean(options.guilds?.length);
 
-        const commands = this.getAllAppCommands(options);
-        if (!commands.length) {
+        // --- Command Payloads ---
+        const scoped = this.getAllAppCommands(options)
+            .map(c => ({ targets: getRegistrationGuildIds(c.registration.guilds), command: c }))
+            .filter(c => explicit || c.targets);
+        const prepared = scoped
+            .filter(c => canRun(c.command, this.client.devMode))
+            .map(c => ({ targets: c.targets, command: this.prepareCommand(c.command.builder.toJSON(), "guild") }));
+        // A guild named only by a module that cannot run is still visited, so a full sync prunes that module there
+        const guildIds = explicit ? options.guilds! : [...new Set(scoped.flatMap(c => [...c.targets!]))];
+        if (!guildIds.length || (explicit && !prepared.length)) {
             this.client.logger.module(COMMAND_MANAGER_LOGGER, "✖ There are no app commands to register");
             return false;
         }
-
-        // Default to every cached guild when the caller does not provide a narrower target list
-        const guildIds = options.guilds?.length ? options.guilds : client.guilds.cache.map(guild => guild.id);
-
-        const prepared = commands.map(c => ({
-            command: this.prepareCommand(c.builder.toJSON(), "guild"),
-            targets: c.registration.guilds?.length ? new Set(c.registration.guilds.map(resolveGuildId)) : null
-        }));
 
         this.client.logger.module(
             COMMAND_MANAGER_LOGGER,
             `↑ Pushing app commands to ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}...`
         );
 
-        // Sync guilds with bounded concurrency; a large guild count would otherwise fire every REST request at once
+        // --- Remote Sync ---
+        // Bounded concurrency; a large guild count would otherwise fire every REST request at once
+        let failed = 0;
         await mapWithConcurrency(guildIds, GUILD_SYNC_CONCURRENCY, async guildId => {
             const payload = prepared.filter(c => !c.targets || c.targets.has(guildId)).map(c => c.command);
-            if (!payload.length) {
+            if (!payload.length && !prune) {
                 this.client.logger.debug(`[${COMMAND_MANAGER_LOGGER}] Skipping ${guildId}, no commands target this guild`);
                 return;
             }
 
-            const existing = (await client.rest.get(
-                Routes.applicationGuildCommands(client.user.id, guildId)
-            )) as RemoteApplicationCommand[];
-            const result = await this.upsertApplicationCommands(payload, existing, {
-                scope: "guild",
-                createRoute: Routes.applicationGuildCommands(client.user.id, guildId),
-                editRoute: commandId => Routes.applicationGuildCommand(client.user.id, guildId, commandId)
-            });
             const guildName = client.guilds.cache.get(guildId)?.name ?? "n/a";
-            this.client.logger.module(COMMAND_MANAGER_LOGGER, `Pushed app commands to ${guildName} (${guildId})`);
-            this.client.logger.module(
-                COMMAND_MANAGER_LOGGER,
-                `╰ ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged`
-            );
+            try {
+                const collectionRoute = Routes.applicationGuildCommands(client.user.id, guildId);
+                const existing = (await client.rest.get(collectionRoute)) as RemoteApplicationCommand[];
+                const result = await this.syncRemoteCommands(payload, existing, {
+                    scope: "guild",
+                    collectionRoute,
+                    commandRoute: commandId => Routes.applicationGuildCommand(client.user.id, guildId, commandId),
+                    prune
+                });
+                this.client.logger.module(COMMAND_MANAGER_LOGGER, `Pushed app commands to ${guildName} (${guildId})`);
+                this.client.logger.module(COMMAND_MANAGER_LOGGER, formatSyncResult(result));
+            } catch (error) {
+                failed++;
+                this.client.logger.error(
+                    `[${COMMAND_MANAGER_LOGGER}] Failed to push app commands to ${guildName} (${guildId})`,
+                    error as Error
+                );
+            }
         });
 
         this.client.logger.module(
             COMMAND_MANAGER_LOGGER,
-            `🗸 Finished pushing app commands to ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}`
+            `🗸 Finished pushing app commands to ${guildIds.length - failed} of ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}`
         );
-        return true;
+        return !failed;
     }
 
-    /**
-     * Pulls app commands from each guild the bot application is in.
-     * @param options Filter options.
-     * @returns Whether command removal completed.
-     */
+    /** Clears app commands from the specified guilds, or from every cached guild when omitted. Returns `false` if any guild failed. */
     async pullByGuild(options: { guilds?: string[] } = {}): Promise<boolean> {
         const client = await this.getReadyClient("pull app commands by guild");
         if (!client) return false;
@@ -252,60 +285,103 @@ export class CommandManager {
             `↓ Pulling app commands from ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}...`
         );
 
+        let failed = 0;
         await mapWithConcurrency(guildIds, GUILD_SYNC_CONCURRENCY, async guildId => {
-            await client.rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: [] });
             const guildName = client.guilds.cache.get(guildId)?.name ?? "n/a";
-            this.client.logger.module(COMMAND_MANAGER_LOGGER, `Pulled app commands from ${guildName} (${guildId})`);
+            try {
+                await client.rest.put(Routes.applicationGuildCommands(client.user.id, guildId), { body: [] });
+                this.client.logger.module(COMMAND_MANAGER_LOGGER, `Pulled app commands from ${guildName} (${guildId})`);
+            } catch (error) {
+                failed++;
+                this.client.logger.error(
+                    `[${COMMAND_MANAGER_LOGGER}] Failed to pull app commands from ${guildName} (${guildId})`,
+                    error as Error
+                );
+            }
         });
 
         this.client.logger.module(
             COMMAND_MANAGER_LOGGER,
-            `🗸 Finished pulling app commands from ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}`
+            `🗸 Finished pulling app commands from ${guildIds.length - failed} of ${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}`
         );
-        return true;
+        return !failed;
     }
 
     /**
      * Dispatches a Discord interaction to the matching slash or context command module.
+     * @internal
      */
-    dispatchInteraction(interaction: Interaction): Promise<boolean> {
+    dispatchInteraction(interaction: Interaction): Promise<boolean> | boolean {
         if (interaction.isChatInputCommand()) {
             const command = this.slash.getByName(interaction.commandName);
-            return command ? command.dispatch(interaction) : Promise.resolve(false);
+            return command ? command.dispatch(interaction) : false;
         }
         if (interaction.isMessageContextMenuCommand()) {
             const command = this.context.message.getByName(interaction.commandName);
-            return command ? command.dispatch(interaction) : Promise.resolve(false);
+            return command ? command.dispatch(interaction) : false;
         }
         if (interaction.isUserContextMenuCommand()) {
             const command = this.context.user.getByName(interaction.commandName);
-            return command ? command.dispatch(interaction) : Promise.resolve(false);
+            return command ? command.dispatch(interaction) : false;
         }
         // Autocomplete bypasses command tests and usage timing; it fires on every keystroke.
         if (interaction.isAutocomplete()) {
-            return this.slash.getByName(interaction.commandName)?.handleAutocomplete(interaction) ?? Promise.resolve(false);
+            return this.slash.getByName(interaction.commandName)?.handleAutocomplete(interaction) ?? false;
         }
-        return Promise.resolve(false);
+        return false;
+    }
+
+    /** Resolves a function prefix once for this message. A failed resolver ignores the message. */
+    private dispatchWithResolver(
+        message: Message,
+        resolver: Extract<CommandPrefix, Function>,
+        options: DispatchMessageOptions
+    ): Promise<boolean> | boolean {
+        // Without content (or the MessageContent intent) no prefix can match, so skip the resolver's lookup.
+        if (!message.content) return false;
+
+        const dispatch = (result: CommandPrefixResult) => {
+            if (result === null) return false;
+            return this.dispatchMessage(message, typeof result === "string" ? [result] : result, options);
+        };
+        const failed = (error: unknown) => {
+            this.client.logger.error(`[${COMMAND_MANAGER_LOGGER}] The prefix function failed`, error as Error);
+            return false;
+        };
+
+        try {
+            const result = resolver(message);
+            return result instanceof Promise ? result.then(dispatch).catch(failed) : dispatch(result);
+        } catch (error) {
+            return failed(error);
+        }
     }
 
     /**
      * Dispatches a Discord message to the matching prefix command module.
+     * @internal
      */
-    dispatchMessage(message: Message, allowedPrefixes: string[], options: DispatchMessageOptions = {}): Promise<boolean> {
+    dispatchMessage(
+        message: Message,
+        allowedPrefixes: string[],
+        options: DispatchMessageOptions = {}
+    ): Promise<boolean> | boolean {
+        if (!message.content) return false;
+
         const prefix = this.findLongestPrefix(
             message.content,
             allowedPrefixes,
             options.allowMention ? this.getMentionPrefixes() : undefined
         );
-        if (!prefix) return Promise.resolve(false);
+        if (!prefix) return false;
 
         // The first token after the prefix is the command name or alias
         PREFIX_TRIGGER.lastIndex = prefix.length;
         const trigger = PREFIX_TRIGGER.exec(message.content)?.[0];
-        if (!trigger) return Promise.resolve(false);
+        if (!trigger) return false;
 
         const command = this.prefix.getByTrigger(trigger);
-        if (!command) return Promise.resolve(false);
+        if (!command) return false;
 
         return command.dispatch(message, prefix, trigger);
     }
@@ -361,43 +437,62 @@ export class CommandManager {
         };
     }
 
-    private async upsertApplicationCommands(
+    /** Syncs one scope against remote commands: bulk PUT when pruning and diffs exist (0 writes when unchanged), or per-command POST/PATCH when filtered. */
+    private async syncRemoteCommands(
         commands: PreparedCommand[],
         existing: RemoteApplicationCommand[],
-        routes: {
+        options: {
             scope: ApplicationCommandRegistrationScope;
-            createRoute: RestRoute;
-            editRoute(commandId: string): RestRoute;
+            collectionRoute: RestRoute;
+            commandRoute(commandId: string): RestRoute;
+            prune: boolean;
         }
-    ): Promise<{ created: number; updated: number; unchanged: number }> {
-        let created = 0;
-        let updated = 0;
-        let unchanged = 0;
+    ): Promise<SyncResult> {
+        const result: SyncResult = { created: 0, updated: 0, unchanged: 0, deleted: 0 };
 
         // Name and type form Discord's stable command identity across local and remote payloads
         const existingByKey = new Map(existing.map(command => [createApplicationCommandKey(command), command]));
 
-        for (const command of commands) {
-            const existingCommand = existingByKey.get(command.key);
-            if (!existingCommand) {
-                // Missing remote commands can be created without disturbing existing ids
-                await this.client.rest.post(routes.createRoute, { body: command.payload });
-                created++;
-                continue;
+        if (options.prune) {
+            for (const command of commands) {
+                const existingCommand = existingByKey.get(command.key);
+                existingByKey.delete(command.key);
+                if (!existingCommand) result.created++;
+                else if (command.signature !== createApplicationCommandSignature(existingCommand, options.scope))
+                    result.updated++;
+                else result.unchanged++;
             }
+            result.deleted = existingByKey.size;
 
-            if (command.signature !== createApplicationCommandSignature(existingCommand, routes.scope)) {
-                // Patch changed commands so unchanged command ids and permissions stay intact
-                await this.client.rest.patch(routes.editRoute(existingCommand.id), {
-                    body: createApplicationCommandUpdatePayload(command.payload, routes.scope)
+            if (result.created || result.updated || result.deleted) {
+                // Bulk overwrite preserves command IDs/permissions for matching commands and collapses all writes into 1 REST call.
+                await this.client.rest.put(options.collectionRoute, {
+                    body: commands.map(command => createApplicationCommandUpdatePayload(command.payload, options.scope))
                 });
-                updated++;
-                continue;
             }
-
-            unchanged++;
+            return result;
         }
 
-        return { created, updated, unchanged };
+        for (const command of commands) {
+            const existingCommand = existingByKey.get(command.key);
+            existingByKey.delete(command.key);
+            if (!existingCommand) {
+                await this.client.rest.post(options.collectionRoute, { body: command.payload });
+                result.created++;
+                continue;
+            }
+
+            if (command.signature !== createApplicationCommandSignature(existingCommand, options.scope)) {
+                await this.client.rest.patch(options.commandRoute(existingCommand.id), {
+                    body: createApplicationCommandUpdatePayload(command.payload, options.scope)
+                });
+                result.updated++;
+                continue;
+            }
+
+            result.unchanged++;
+        }
+
+        return result;
     }
 }

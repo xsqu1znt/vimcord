@@ -1,59 +1,4 @@
-import type {
-    AnyThreadChannel,
-    ApplicationCommandPermissionsUpdateData,
-    AuditLogEvent,
-    AutoModerationActionExecution,
-    AutoModerationRule,
-    CacheType,
-    Client,
-    ClientEvents,
-    CloseEvent,
-    DMChannel,
-    Entitlement,
-    ForumChannel,
-    Guild,
-    GuildAuditLogsEntry,
-    GuildBan,
-    GuildEmoji,
-    GuildMember,
-    GuildMembersChunk,
-    GuildScheduledEvent,
-    GuildScheduledEventStatus,
-    GuildSoundboardSound,
-    GuildTextBasedChannel,
-    Interaction,
-    Invite,
-    MediaChannel,
-    Message,
-    MessageReaction,
-    MessageReactionEventDetails,
-    NewsChannel,
-    NonThreadGuildBasedChannel,
-    OmitPartialGroupDMChannel,
-    PartialGuildMember,
-    PartialGuildScheduledEvent,
-    PartialMessage,
-    PartialMessageReaction,
-    PartialPollAnswer,
-    PartialSoundboardSound,
-    PartialThreadMember,
-    PartialUser,
-    PollAnswer,
-    Presence,
-    ReadonlyCollection,
-    Role,
-    StageInstance,
-    Sticker,
-    Subscription,
-    TextBasedChannel,
-    TextChannel,
-    ThreadMember,
-    Typing,
-    User,
-    VoiceChannel,
-    VoiceChannelEffect,
-    VoiceState
-} from "discord.js";
+import type { ClientEvents } from "discord.js";
 import type { EventModule } from "@/modules/index.js";
 import type { Vimcord } from "../Vimcord.js";
 
@@ -72,26 +17,13 @@ export class EventManager extends AbstractModuleImporter<EventModule, EventModul
 
         this.indexes.set("event", { key: m => m.event, map: new Map(), isArray: true });
         this.indexes.set("name", { key: m => m.name, map: new Map() });
-        this.indexes.set("category", { key: m => m.metadata.category, map: new Map(), isArray: true });
+        this.indexes.set("category", { key: m => m.metadata.categories, map: new Map(), isArray: true });
         this.indexes.set("tag", { key: m => m.metadata.tags, map: new Map(), isArray: true });
-    }
-
-    protected override createModuleKey(module: EventModule): string {
-        return module.id;
     }
 
     override clear(): void {
         this.unmount();
-        this.modules.clear();
-        this.reindex();
-    }
-
-    override get(id: string): EventModule | undefined {
-        return this.modules.get(id);
-    }
-
-    override getAll(): EventModule[] {
-        return Array.from(this.modules.values());
+        super.clear();
     }
 
     protected override reindex(): void {
@@ -206,23 +138,34 @@ export class EventManager extends AbstractModuleImporter<EventModule, EventModul
             if (onceIds.length) this.unregister(...onceIds);
         }
 
-        // `Promise.all` is safe here because the callback below never rejects
-        await Promise.all(
-            events.map(e => {
-                try {
-                    return Promise.resolve(e.run(...args)).catch(err => {
-                        this.client.logger.error(
-                            `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
-                            err as Error
-                        );
-                    });
-                } catch (err) {
-                    this.client.logger.error(
-                        `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
-                        err as Error
+        const runOne = (e: EventModule): Promise<void> | void => {
+            try {
+                const result = e.run(...args);
+                if (result instanceof Promise) {
+                    return result.then(
+                        () => {},
+                        err => {
+                            this.client.logger.error(
+                                `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
+                                err as Error
+                            );
+                        }
                     );
                 }
-            })
-        );
+            } catch (err) {
+                this.client.logger.error(
+                    `[EventManager] Failed to execute '${e.name}' (${e.id}) for EventType '${e.event}'`,
+                    err as Error
+                );
+            }
+        };
+
+        if (events.length === 1) {
+            await runOne(events[0]!);
+            return;
+        }
+
+        // `Promise.all` is safe here because `runOne` catches both sync throws and rejections
+        await Promise.all(events.map(runOne));
     }
 }

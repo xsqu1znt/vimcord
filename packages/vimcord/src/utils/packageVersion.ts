@@ -32,15 +32,7 @@ function findWorkspacePackageVersion(packageName: string, packagePath: string, c
     return findWorkspacePackageVersion(packageName, packagePath, parentDir);
 }
 
-/**
- * Resolves the installed version of a package, including monorepo development environments.
- *
- * The package is resolved from the consuming app first. When that fails, which happens while working inside this
- * monorepo, the workspace path is walked upwards from the current directory instead.
- *
- * @param packageName The package name to read the version from
- * @param workspacePath The path to the package inside this monorepo, relative to the workspace root
- */
+/** Reads a package version from `node_modules`, falling back to `workspacePath` inside a monorepo. */
 export function getPackageVersion(packageName: string, workspacePath: string): string | null {
     try {
         const packageEntry = PACKAGE_REQUIRE.resolve(packageName);
@@ -53,7 +45,9 @@ export function getPackageVersion(packageName: string, workspacePath: string): s
     return findWorkspacePackageVersion(packageName, workspacePath);
 }
 
+let cachedVimcordVersion: string | undefined;
+
 /** Resolves the installed Vimcord framework version, including monorepo development environments. */
 export function getVimcordPackageVersion(): string {
-    return getPackageVersion("vimcord", "packages/vimcord") ?? "unknown";
+    return (cachedVimcordVersion ??= getPackageVersion("vimcord", "packages/vimcord") ?? "unknown");
 }

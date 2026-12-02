@@ -1,30 +1,14 @@
-import type { CommandModuleHooks, CommandModuleType } from "@/abstracts/index.js";
+import type { AnyCommandModuleHooks, CommandModuleHooks, CommandModuleType } from "@/abstracts/index.js";
 
-import { mergeDeep } from "@/utils/obj.js";
-
-export interface GlobalCommandHooks {
-    /** Global hooks for prefix commands. */
+/**
+ * Client-level command hooks. Top-level hooks apply to all commands; `prefix`, `slash`, and `context` scope to one kind.
+ * `before` chains shared → kind → module; `onBlocked` and `onError` use the most specific hook defined.
+ */
+export interface GlobalCommandHooks extends AnyCommandModuleHooks {
+    /** Hooks for prefix commands. */
     prefix?: CommandModuleHooks<CommandModuleType.Prefix>;
-    /** Global hooks for slash commands. */
+    /** Hooks for slash commands. */
     slash?: CommandModuleHooks<CommandModuleType.Slash>;
-    /** Global hooks for message and user context commands. */
+    /** Hooks for message and user context commands. */
     context?: CommandModuleHooks<CommandModuleType.MessageContext | CommandModuleType.UserContext>;
-}
-
-const GLOBAL_COMMAND_HOOKS: GlobalCommandHooks = {};
-
-/**
- * Updates the global command hook configuration.
- * @param hooks Partial command hooks to merge into the global config
- */
-export function defineGlobalCommandHooks(hooks: GlobalCommandHooks): void {
-    mergeDeep(GLOBAL_COMMAND_HOOKS, hooks);
-}
-
-/**
- * Returns the package-level hook configuration for the command module base class.
- * @internal
- */
-export function getGlobalCommandHooks(): GlobalCommandHooks {
-    return GLOBAL_COMMAND_HOOKS;
 }
