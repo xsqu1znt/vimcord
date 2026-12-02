@@ -1,5 +1,11 @@
 # vimcord
 
+## 5.1.1
+
+### Patch Changes
+
+- [#57](https://github.com/xsqu1znt/vimcord/pull/57) [`d58b603`](https://github.com/xsqu1znt/vimcord/commit/d58b6033dca68110e13c6a30f2cd596c938683e6) Thanks [@xsqu1znt](https://github.com/xsqu1znt)! - Fix `user.displayAvatarURL()` crashing on readable non-numeric user IDs in `vimcord/testing` by giving non-numeric test users a default synthetic avatar, and add DM channel emulation (`POST /users/@me/channels`) so `user.send()` works in tests.
+
 ## 5.1.0
 
 ### Minor Changes
