@@ -3,7 +3,7 @@ import type { APIGuildMember, APIMessage, APIUser, Client, ClientEvents, Guild, 
 import { ChannelType, PermissionsBitField, SnowflakeUtil } from "discord.js";
 
 /** Raw channel JSON for a guild text channel. */
-export interface RawChannel {
+export interface RawTextChannel {
     id: string;
     type: ChannelType.GuildText;
     guild_id: string;
@@ -16,6 +16,16 @@ export interface RawChannel {
     rate_limit_per_user: number;
     parent_id: null;
 }
+
+/** Raw channel JSON for a DM channel. */
+export interface RawDMChannel {
+    id: string;
+    type: ChannelType.DM;
+    last_message_id: string | null;
+    recipients: APIUser[];
+}
+
+export type RawChannel = RawTextChannel | RawDMChannel;
 
 /** discord.js internals the toolkit drives, typed in one place: its gateway actions and cache inserts. */
 interface ClientInternals {
@@ -48,13 +58,18 @@ export function addToCache<T>(manager: unknown, data: unknown): T {
     return (manager as { _add(data: unknown): T })._add(data);
 }
 
-export function userPayload(id: string, data: { username?: string; bot?: boolean } = {}): APIUser {
+const SNOWFLAKE_PATTERN = /^\d+$/;
+
+export function userPayload(id: string, data: { username?: string; bot?: boolean; avatar?: string | null } = {}): APIUser {
+    // discord.js hashes default avatars from `BigInt(user.id)` when `avatar` is null and `discriminator` is "0",
+    // which throws on readable non-numeric test IDs. A synthetic avatar keeps `displayAvatarURL()` working.
+    const avatar = data.avatar !== undefined ? data.avatar : SNOWFLAKE_PATTERN.test(id) ? null : "0";
     return {
         id,
         username: data.username ?? id,
         global_name: null,
         discriminator: "0",
-        avatar: null,
+        avatar,
         bot: data.bot ?? false
     };
 }
@@ -75,7 +90,7 @@ export function memberPayload(user: APIUser, roles: string[]): APIGuildMember {
     };
 }
 
-export function textChannelPayload(id: string, guildId: string): RawChannel {
+export function textChannelPayload(id: string, guildId: string): RawTextChannel {
     return {
         id,
         type: ChannelType.GuildText,
@@ -88,6 +103,15 @@ export function textChannelPayload(id: string, guildId: string): RawChannel {
         last_message_id: null,
         rate_limit_per_user: 0,
         parent_id: null
+    };
+}
+
+export function dmChannelPayload(id: string, recipient: APIUser): RawDMChannel {
+    return {
+        id,
+        type: ChannelType.DM,
+        last_message_id: null,
+        recipients: [recipient]
     };
 }
 

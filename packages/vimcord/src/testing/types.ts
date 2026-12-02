@@ -127,7 +127,7 @@ export interface TestBot {
     /** The default channel, id `"channel"`. */
     readonly channel: TextChannel;
     /** A member of the test guild. Calling it again with the same id returns the same user, updated with `data`. */
-    user(id: string, data?: { username?: string; bot?: boolean; roles?: string[] }): TestUser;
+    user(id: string, data?: { username?: string; bot?: boolean; roles?: string[]; avatar?: string | null }): TestUser;
     /** Every request the bot made to Discord, in order. */
     readonly requests: readonly TestRequest[];
     /**

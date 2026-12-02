@@ -255,7 +255,7 @@ class TestBotRuntime implements TestBot {
     };
 
     // --- Users ---
-    user(id: string, data: { username?: string; bot?: boolean; roles?: string[] } = {}): TestUser {
+    user(id: string, data: { username?: string; bot?: boolean; roles?: string[]; avatar?: string | null } = {}): TestUser {
         this.assertActive();
         if (id === this.client.user.id) fail(`'${id}' is the bot's own id`);
         const previous = this.discord.members.get(id);
@@ -265,7 +265,8 @@ class TestBotRuntime implements TestBot {
         }
         const user = userPayload(id, {
             username: data.username ?? previous?.user.username,
-            bot: data.bot ?? previous?.user.bot
+            bot: data.bot ?? previous?.user.bot,
+            avatar: data.avatar !== undefined ? data.avatar : previous?.user.avatar
         });
         const member = memberPayload(user, roles);
         this.discord.members.set(id, { user, member });
