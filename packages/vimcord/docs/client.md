@@ -1,6 +1,6 @@
 # Client
 
-`Vimcord` extends Discord.js `Client` as a one-per-process singleton. Pass Discord.js `ClientOptions` and Vimcord options flat in the same object. `Vimcord.getInstance()` returns the live client; `destroy()` unloads everything, resets UX defaults, and releases the singleton.
+`Vimcord` extends Discord.js `Client` as a one-per-process singleton. Pass Discord.js `ClientOptions` and Vimcord options flat in the same object. `Vimcord.getInstance()` returns the live client; `destroy()` ends every collector, paginator, and prompt (end reason `"clientDestroy"`), unloads everything, resets UX defaults, and releases the singleton.
 
 ```ts
 import { ActivityType, GatewayIntentBits } from "discord.js";
@@ -44,7 +44,7 @@ await client.login();
 | `ux` | Deep-merged UX defaults (see [Embeds](ux/embed.md#global-colors)) | Built-in defaults |
 | `staff` | Staff user IDs, role IDs, and staff guild | Empty |
 
-- `login(token?)` installs plugins, resolves `token` (`TOKEN_DEV` in dev mode, else `TOKEN`), runs `onPluginsInstalled`, loads `modules`, attaches command listeners, and connects.
+- `login(token?)` installs plugins, resolves `token` (`TOKEN_DEV` in dev mode, else `TOKEN`), runs `onPluginsInstalled`, loads `modules`, connects, waits for ready, runs plugin `onReady` hooks, and then attaches command listeners. It resolves once the client is ready.
 - Missing or cyclic plugin dependencies throw in the constructor. Failed plugin or module startup unloads acquired resources and aborts `login()` so it can be retried.
 - Settings live flat on the instance (`client.name`, `client.devMode`, `client.verbose`, `client.staff`, `client.hooks`, etc.). Updating `client.devMode` syncs UX colors; updating `client.verbose` updates `client.logger`.
 - `await client.awaitReady(timeout = 60_000)` resolves to `true` once ready or `false` on timeout.
@@ -127,7 +127,7 @@ loader.update("Importing next batch");
 loader.succeed("Import complete");
 ```
 
-`Logger` options: `{ prefix?: string | null, verbose?: boolean, colors?: Partial<ColorScheme> }` (defaults: `null`, `false`, `DEFAULT_COLORS`). `loader(message, { cycle?, interval? })` animates only on TTY stdout and returns `{ update, stop, succeed, fail }` (idempotent completion).
+`Logger` options: `{ prefix?: string | null, verbose?: boolean, silent?: boolean, colors?: Partial<ColorScheme> }` (defaults: `null`, `false`, `false`, `DEFAULT_COLORS`). `silent` drops all output, including errors and loaders; toggle it later with `setSilent(boolean)`. `loader(message, { cycle?, interval? })` animates only on TTY stdout and returns `{ update, stop, succeed, fail }` (idempotent completion).
 
 ## CLI
 

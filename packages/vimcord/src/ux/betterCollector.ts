@@ -2,6 +2,7 @@ import type { CollectedMessageInteraction, InteractionCollector, Message, Messag
 import type { InteractionBasedSendHandler, TriggeredMessage } from "./dynaSend.js";
 import type { OnResolve, ParticipantsOption, TimingOptions } from "./shared.js";
 
+import { reportWork } from "@/utils/workTracker.js";
 import { createRoutedMessageCollector } from "./interactionRouter.js";
 import { handleResolveAction, isMessageGone, resolveParticipantIds, resolveTiming } from "./shared.js";
 import { uxConfig } from "./uxConfig.js";
@@ -132,11 +133,17 @@ export class BetterCollector {
     }
 
     private async runListener(fn: ClickListener, interaction: MessageComponentInteraction): Promise<void> {
-        try {
-            await fn(interaction);
-        } catch (err) {
-            console.error("[BetterCollector] Listener error:", err);
-        }
+        const run = (async () => {
+            try {
+                await fn(interaction);
+                return {};
+            } catch (err) {
+                console.error("[BetterCollector] Listener error:", err);
+                return { error: err as Error };
+            }
+        })();
+        reportWork(interaction, run);
+        await run;
     }
 
     private async handleEnd(reason: string): Promise<void> {

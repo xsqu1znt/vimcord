@@ -71,6 +71,16 @@ export class PluginManager {
         }
     }
 
+    /**
+     * Runs each plugin's `onReady` step in dependency order.
+     * @internal `login()` calls this once the client is ready, before command routing starts.
+     */
+    async runReadyStep(): Promise<void> {
+        for (const plugin of this.loadOrder) {
+            await plugin.onReady?.(this.createPluginContext(plugin.name));
+        }
+    }
+
     /** Uninstalls all installed plugins in reverse dependency order without unregistering them. */
     async unload(): Promise<void> {
         const errors: unknown[] = [];

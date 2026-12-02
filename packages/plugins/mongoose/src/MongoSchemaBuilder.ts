@@ -24,11 +24,12 @@ import type {
 import type { MongoosePlugin } from "./MongoosePlugin.js";
 
 import mongoose, { Schema } from "mongoose";
-import { Vimcord } from "vimcord";
+import { resolvePlugin } from "./connection.js";
 import { PLUGIN_NAME } from "./constants.js";
 import { DocumentNotFoundError } from "./DocumentNotFoundError.js";
 import { isDuplicateKeyError } from "./isDuplicateKeyError.js";
 import { MongoosePluginError } from "./MongoosePluginError.js";
+import { BUILDERS } from "./registry.js";
 import { sessionContext } from "./sessionContext.js";
 
 type DistinctValue<Value> = Value extends readonly (infer Item)[] ? NonNullable<Item> : NonNullable<Value>;
@@ -234,14 +235,14 @@ export class MongoSchemaBuilder<
     Def extends SchemaDefinition<any> = SchemaDefinition<any>,
     Opts extends MongoSchemaBuilderOptions<CacheKeyPath<Def>> = {}
 > {
-    private client: Vimcord | null = null;
-    private plugin: MongoosePlugin | null = null;
-
     /** MongoDB collection used by this builder. */
     readonly collection: string;
     /** Mongoose schema configured before the first model access. */
     readonly schema: BuilderSchema<Def, Opts>;
-    private compiledModel: BuilderModel<Def, Opts> | null = null;
+    // Models are compiled per connection; the last one is the fast path, since a process almost always has one.
+    private readonly models = new WeakMap<MongoosePlugin, BuilderModel<Def, Opts>>();
+    private lastPlugin: MongoosePlugin | null = null;
+    private lastModel: BuilderModel<Def, Opts> | null = null;
     private readonly cacheEntries = new Map<string, { value: unknown; expiresAt: number }>();
     private readonly inFlight = new Map<string, Promise<unknown>>();
     private cacheTimer: ReturnType<typeof setTimeout> | undefined;
@@ -259,6 +260,16 @@ export class MongoSchemaBuilder<
         if (cache && !this.schema.path(cache.key)) {
             throw new MongoosePluginError(`Cache key "${cache.key}" does not exist on the ${collectionName} schema`);
         }
+
+        BUILDERS.add({
+            collection: collectionName,
+            modelFor: plugin => this.modelFor(plugin),
+            reset: () => {
+                this.lastPlugin = null;
+                this.lastModel = null;
+                this.clearCache();
+            }
+        });
     }
 
     private static createSchema<Def extends SchemaDefinition<any>, Opts extends MongoSchemaBuilderOptions>(
@@ -270,42 +281,23 @@ export class MongoSchemaBuilder<
         return schema as BuilderSchema<Def, Opts>;
     }
 
-    private readonly handleClientDestroy = (destroyed: Vimcord): void => {
-        if (this.client !== destroyed) return;
-        this.client = null;
-        this.plugin = null;
-        this.compiledModel = null;
-        this.clearCache();
-    };
-
-    private getClient(): Vimcord {
-        if (this.client) return this.client;
-        const client = Vimcord.getInstance();
-        if (!client) {
-            throw new MongoosePluginError("Vimcord client does not exist");
-        }
-
-        this.client = client;
-        Vimcord.$events.once("destroy", this.handleClientDestroy);
-
-        return client;
-    }
-
-    private getPlugin(): MongoosePlugin {
-        const client = this.getClient();
-        const plugin = this.plugin ?? client.plugins.get<MongoosePlugin>(PLUGIN_NAME, true);
-        this.plugin = plugin;
-
-        return plugin;
-    }
-
-    /** Lazily compiled Mongoose model (requires `MongoosePlugin` to be installed). */
+    /** Compiled Mongoose model on the active connection: the `withMongoose` or test database connection, otherwise the client's `MongoosePlugin`. */
     get model(): BuilderModel<Def, Opts> {
-        if (this.compiledModel) return this.compiledModel;
-        const plugin = this.getPlugin();
-        const logger = this.getClient().logger.plugin;
+        return this.modelFor(resolvePlugin());
+    }
 
-        // Compile model on the plugin's mongoose instance
+    private modelFor(plugin: MongoosePlugin): BuilderModel<Def, Opts> {
+        if (plugin === this.lastPlugin && this.lastModel) return this.lastModel;
+        // Cached reads came from the other connection's database.
+        if (this.lastPlugin) this.clearCache();
+
+        const model = this.models.get(plugin) ?? this.compile(plugin);
+        this.lastPlugin = plugin;
+        this.lastModel = model;
+        return model;
+    }
+
+    private compile(plugin: MongoosePlugin): BuilderModel<Def, Opts> {
         const model = plugin.mongoose.model<LeanDoc<Def, Opts>, BuilderModel<Def, Opts>>(
             this.collection,
             this.schema,
@@ -313,11 +305,10 @@ export class MongoSchemaBuilder<
         );
         // Mongoose builds indexes in the background and reports a failure, such as a unique index over duplicates, only here.
         model.on("index", (error: unknown) => {
-            if (error) logger.error(PLUGIN_NAME, `[${this.collection}] Index build failed`, error);
+            if (error) plugin.logger.error(PLUGIN_NAME, `[${this.collection}] Index build failed`, error);
         });
-        this.compiledModel = model;
-        logger.debug(PLUGIN_NAME, `[${this.collection}] Compiled!`);
-
+        this.models.set(plugin, model);
+        plugin.logger.debug(PLUGIN_NAME, `[${this.collection}] Compiled!`);
         return model;
     }
 

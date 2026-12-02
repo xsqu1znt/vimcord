@@ -3,35 +3,24 @@ import type { InferDoc } from "./MongoSchemaBuilder.js";
 
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { Document } from "mongoose";
-import { Vimcord } from "vimcord";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { closeStandalone, openStandalone } from "./connection.js";
 import { DocumentNotFoundError, MongoosePlugin, useTransaction } from "./index.js";
 import { createMongoSchema } from "./MongoSchemaBuilder.js";
-
-const stubClient = { logger: { plugin: { debug: () => {} } } } as unknown as Vimcord;
 
 const plugin = new MongoosePlugin();
 let replSet: MongoMemoryReplSet;
 
-/** Wires a builder to the test plugin so it can compile its model without a Vimcord client. */
-function attach<B extends object>(builder: B): B {
-    return Object.assign(builder, { client: stubClient, plugin });
-}
+const Cooldowns = createMongoSchema("cooldowns", {
+    key: { type: String, required: true, unique: true },
+    until: { type: Number, default: 0 },
+    hits: { type: Number, default: 0 }
+});
 
-const Cooldowns = attach(
-    createMongoSchema("cooldowns", {
-        key: { type: String, required: true, unique: true },
-        until: { type: Number, default: 0 },
-        hits: { type: Number, default: 0 }
-    })
-);
-
-const CachedCooldowns = attach(
-    createMongoSchema(
-        "cachedCooldowns",
-        { key: { type: String, required: true }, hits: { type: Number, default: 0 } },
-        { cache: { key: "key", ttl: 60_000 } }
-    )
+const CachedCooldowns = createMongoSchema(
+    "cachedCooldowns",
+    { key: { type: String, required: true }, hits: { type: Number, default: 0 } },
+    { cache: { key: "key", ttl: 60_000 } }
 );
 
 /** Pipeline that takes the cooldown only when the stored one has expired, in a single atomic write. */
@@ -44,18 +33,19 @@ const bump = [{ $set: { hits: { $add: [{ $ifNull: ["$hits", 0] }, 1] } } }];
 beforeAll(async () => {
     replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await plugin.mongoose.connect(replSet.getUri(), { dbName: "test" });
+    openStandalone(plugin);
     await Cooldowns.create({ key: "init" }); // Creates the collection, which a transaction can't do
     await Cooldowns.deleteAll({});
     await Cooldowns.model.init(); // Builds the unique index the contention test relies on
 }, 120_000);
 
 afterAll(async () => {
+    closeStandalone(plugin);
     await plugin.mongoose.disconnect();
     await replSet.stop();
 });
 
 beforeEach(async () => {
-    vi.spyOn(Vimcord, "getInstance").mockReturnValue({ plugins: { get: () => plugin } } as unknown as Vimcord);
     await Cooldowns.deleteAll({});
     await CachedCooldowns.deleteAll({});
 });
@@ -66,18 +56,16 @@ afterEach(() => {
 
 describe("hydrated timestamp inference", () => {
     it("keeps create().toObject() assignable to InferDoc without requiring generated or defaulted input fields", async () => {
-        const builder = attach(
-            createMongoSchema(
-                "timestampedReleases",
-                {
-                    releaseId: { type: Number, required: true },
-                    status: { type: String, enum: ["draft", "released"], required: true },
-                    droppable: { type: Boolean, default: true },
-                    name: { type: String, default: undefined },
-                    cards: [{ name: String }]
-                },
-                { timestamps: true }
-            )
+        const builder = createMongoSchema(
+            "timestampedReleases",
+            {
+                releaseId: { type: Number, required: true },
+                status: { type: String, enum: ["draft", "released"], required: true },
+                droppable: { type: Boolean, default: true },
+                name: { type: String, default: undefined },
+                cards: [{ name: String }]
+            },
+            { timestamps: true }
         );
         const input = { releaseId: 1, status: "draft" } as const;
         const doc = await builder.create(input);
@@ -108,12 +96,10 @@ describe("hydrated timestamp inference", () => {
     });
 
     it("uses configured timestamp names", async () => {
-        const builder = attach(
-            createMongoSchema(
-                "renamedTimestamps",
-                { key: String },
-                { timestamps: { createdAt: "createdOn", updatedAt: "modifiedOn" } }
-            )
+        const builder = createMongoSchema(
+            "renamedTimestamps",
+            { key: String },
+            { timestamps: { createdAt: "createdOn", updatedAt: "modifiedOn" } }
         );
         const doc = await builder.create({ key: "a" });
         const plain = doc.toObject();
@@ -129,9 +115,7 @@ describe("hydrated timestamp inference", () => {
     });
 
     it("keeps the default name for a timestamp omitted from the configuration", async () => {
-        const builder = attach(
-            createMongoSchema("partialTimestamps", { key: String }, { timestamps: { createdAt: "createdOn" } })
-        );
+        const builder = createMongoSchema("partialTimestamps", { key: String }, { timestamps: { createdAt: "createdOn" } });
         const doc = await builder.create({});
         const plain = doc.toObject();
 
@@ -145,12 +129,10 @@ describe("hydrated timestamp inference", () => {
     });
 
     it("omits an individually disabled timestamp", async () => {
-        const builder = attach(
-            createMongoSchema(
-                "singleTimestamp",
-                { key: String },
-                { timestamps: { createdAt: false, updatedAt: "modifiedOn" } }
-            )
+        const builder = createMongoSchema(
+            "singleTimestamp",
+            { key: String },
+            { timestamps: { createdAt: false, updatedAt: "modifiedOn" } }
         );
         const doc = await builder.create({});
         const plain = doc.toObject();
@@ -167,7 +149,7 @@ describe("hydrated timestamp inference", () => {
     });
 
     it.each([{}, { timestamps: false }] as const)("omits timestamps when not enabled: %j", async options => {
-        const builder = attach(createMongoSchema(`noTimestamps${"timestamps" in options}`, { key: String }, options));
+        const builder = createMongoSchema(`noTimestamps${"timestamps" in options}`, { key: String }, options);
         const doc = await builder.create({});
         const plain = doc.toObject();
 
@@ -183,14 +165,12 @@ describe("hydrated timestamp inference", () => {
 
 describe("distinct() schema paths", () => {
     it("infers nested values through optional objects and keeps filters", async () => {
-        const builder = attach(
-            createMongoSchema("distinctAssets", {
-                active: Boolean,
-                asset: { type: { imageUrl: String, metadata: { width: Number } }, required: false },
-                tags: [String],
-                uploadedAt: Date
-            })
-        );
+        const builder = createMongoSchema("distinctAssets", {
+            active: Boolean,
+            asset: { type: { imageUrl: String, metadata: { width: Number } }, required: false },
+            tags: [String],
+            uploadedAt: Date
+        });
         await builder.insertMany([
             { active: true, asset: { imageUrl: "a", metadata: { width: 100 } }, tags: ["a", "b"] },
             { active: true, asset: { imageUrl: "a", metadata: { width: 200 } }, tags: ["b"] },
@@ -233,11 +213,9 @@ describe("distinct() schema paths", () => {
     });
 
     it("infers distinct elements for dotted paths through document arrays", async () => {
-        const builder = attach(
-            createMongoSchema("distinctAssetArrays", {
-                assets: [{ imageUrl: String, tags: [String] }]
-            })
-        );
+        const builder = createMongoSchema("distinctAssetArrays", {
+            assets: [{ imageUrl: String, tags: [String] }]
+        });
         await builder.insertMany([
             {
                 assets: [
@@ -352,9 +330,7 @@ describe("update() and upsert() projections", () => {
     });
 
     it("preserves validation, sorting, and update middleware without running findOne middleware", async () => {
-        const builder = attach(
-            createMongoSchema("projectedWrites", { key: String, hits: { type: Number, min: 0, default: 0 } })
-        );
+        const builder = createMongoSchema("projectedWrites", { key: String, hits: { type: Number, min: 0, default: 0 } });
         const found = vi.fn();
         const updated = vi.fn();
         builder.schema.pre("findOne", function () {
@@ -462,7 +438,7 @@ describe("update() with an aggregation pipeline", () => {
 
 describe("updateAll()", () => {
     it("remaps array IDs with a pipeline without the updatePipeline option and counts only changed documents", async () => {
-        const albums = attach(createMongoSchema("albums", { key: String, invIds: [String] }));
+        const albums = createMongoSchema("albums", { key: String, invIds: [String] });
         expectTypeOf<Parameters<typeof albums.updateAll>[1]>().toEqualTypeOf<
             UpdateQuery<InferDoc<typeof albums>> | UpdateWithAggregationPipeline
         >();
@@ -798,12 +774,10 @@ describe("update cache invalidation", () => {
     );
 
     it("clears every entry when an update changes a parent or child of a dotted cache key", async () => {
-        const builder = attach(
-            createMongoSchema(
-                "nestedCacheKeys",
-                { agency: { id: String }, hits: Number },
-                { cache: { key: "agency.id", ttl: 60_000 } }
-            )
+        const builder = createMongoSchema(
+            "nestedCacheKeys",
+            { agency: { id: String }, hits: Number },
+            { cache: { key: "agency.id", ttl: 60_000 } }
         );
         await builder.insertMany([
             { agency: { id: "a" }, hits: 1 },
@@ -854,12 +828,10 @@ describe("insert and delete cache invalidation", () => {
     });
 
     it("clears everything when writes name a setter-normalized key in a different spelling", async () => {
-        const builder = attach(
-            createMongoSchema(
-                "lowercaseKeys",
-                { key: { type: String, lowercase: true }, hits: { type: Number, default: 0 } },
-                { cache: { key: "key", ttl: 60_000 } }
-            )
+        const builder = createMongoSchema(
+            "lowercaseKeys",
+            { key: { type: String, lowercase: true }, hits: { type: Number, default: 0 } },
+            { cache: { key: "key", ttl: 60_000 } }
         );
         await builder.deleteAll({});
         await builder.insertMany([{ key: "alice" }, { key: "bob" }, { key: "carol" }, { key: "dave" }]);
@@ -883,12 +855,10 @@ describe("insert and delete cache invalidation", () => {
 
     it.each(["create", "insertMany"] as const)("%s reads a defaulted cache key from the inserted documents", async write => {
         let next = 0;
-        const builder = attach(
-            createMongoSchema(
-                `defaultedKeys_${write}`,
-                { code: { type: String, default: () => `generated-${next++}` }, hits: Number },
-                { cache: { key: "code", ttl: 60_000 } }
-            )
+        const builder = createMongoSchema(
+            `defaultedKeys_${write}`,
+            { code: { type: String, default: () => `generated-${next++}` }, hits: Number },
+            { cache: { key: "code", ttl: 60_000 } }
         );
         await builder.insertMany([{ code: "a" }]);
         const a = await builder.fetch({ code: "a" });
@@ -899,12 +869,10 @@ describe("insert and delete cache invalidation", () => {
     });
 
     it("reads a dotted cache key from inserted documents and clears everything when one lacks it", async () => {
-        const builder = attach(
-            createMongoSchema(
-                "insertedNestedKeys",
-                { agency: { id: String }, hits: Number },
-                { cache: { key: "agency.id", ttl: 60_000 } }
-            )
+        const builder = createMongoSchema(
+            "insertedNestedKeys",
+            { agency: { id: String }, hits: Number },
+            { cache: { key: "agency.id", ttl: 60_000 } }
         );
         await builder.insertMany([{ agency: { id: "a" } }, { agency: { id: "b" } }]);
         const a = await builder.fetch({ "agency.id": "a" });
@@ -960,8 +928,8 @@ describe("bounded read cache", () => {
     });
 
     it("keeps entries whose ttl outlasts a timer delay without re-arming in a loop", async () => {
-        const builder = attach(createMongoSchema("longTtl", { key: String }, { cache: { key: "key", ttl: 2 ** 32 } }));
-        const forever = attach(createMongoSchema("foreverTtl", { key: String }, { cache: { key: "key", ttl: Infinity } }));
+        const builder = createMongoSchema("longTtl", { key: String }, { cache: { key: "key", ttl: 2 ** 32 } });
+        const forever = createMongoSchema("foreverTtl", { key: String }, { cache: { key: "key", ttl: Infinity } });
         await builder.insertMany([{ key: "a" }]);
         await forever.insertMany([{ key: "a" }]);
         const timer = vi.spyOn(globalThis, "setTimeout");
@@ -977,9 +945,7 @@ describe("bounded read cache", () => {
     });
 
     it("evicts oldest insertions and expires one-time keys without another read", async () => {
-        const builder = attach(
-            createMongoSchema("bounded", { key: String }, { cache: { key: "key", ttl: 100, maxEntries: 2 } })
-        );
+        const builder = createMongoSchema("bounded", { key: String }, { cache: { key: "key", ttl: 100, maxEntries: 2 } });
         await builder.insertMany(["a", "b", "c"].map(key => ({ key })));
         for (const key of ["a", "b", "c"]) await builder.fetch({ key });
         const entries = Reflect.get(builder, "cacheEntries") as Map<string, unknown>;
@@ -1051,8 +1017,10 @@ describe("bounded read cache", () => {
             { $merge: { into: "cachedCooldowns", on: "_id", whenMatched: "replace" } }
         ]);
         expect(await CachedCooldowns.fetch({ key: "a" })).toMatchObject({ hits: 2 });
-        const builder = attach(
-            createMongoSchema("postMiddleware", { key: String, hits: Number }, { cache: { key: "key", ttl: 60_000 } })
+        const builder = createMongoSchema(
+            "postMiddleware",
+            { key: String, hits: Number },
+            { cache: { key: "key", ttl: 60_000 } }
         );
         builder.schema.post("updateMany", function () {
             throw new Error("post failed");
@@ -1100,28 +1068,34 @@ describe("bounded read cache", () => {
         }
     });
 
-    it("resets its client, model, and cache when the owning Vimcord client is destroyed", async () => {
-        const builder = createMongoSchema("rebound", { key: String }, { cache: { key: "key", ttl: 60_000 } });
-        const firstClient = new Vimcord({ intents: [], banner: false });
-        vi.spyOn(Vimcord, "getInstance").mockReturnValue(firstClient);
-        vi.spyOn(firstClient.plugins, "get").mockReturnValue(plugin);
-
+    it("compiles a model per connection and drops cached reads when the active connection changes", async () => {
+        const builder = createMongoSchema("rebound", { key: String, hits: Number }, { cache: { key: "key", ttl: 60_000 } });
+        const other = new MongoosePlugin();
+        await other.mongoose.connect(replSet.getUri(), { dbName: "otherConnection" });
         try {
-            await builder.create({ key: "a" });
-            await builder.fetch({ key: "a" });
-            expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(1);
+            await builder.create({ key: "a", hits: 1 });
+            expect(await builder.fetch({ key: "a" })).toMatchObject({ hits: 1 });
+            const firstModel = builder.model;
 
-            await firstClient.destroy();
-            expect(Reflect.get(builder, "client")).toBeNull();
-            expect(Reflect.get(builder, "compiledModel")).toBeNull();
-            expect((Reflect.get(builder, "cacheEntries") as Map<string, unknown>).size).toBe(0);
+            closeStandalone(plugin);
+            openStandalone(other);
+            expect(builder.model).not.toBe(firstModel);
+            expect(builder.model.db).toBe(other.mongoose.connection);
+            expect(await builder.fetch({ key: "a" })).toBeNull();
+
+            closeStandalone(other);
+            openStandalone(plugin);
+            expect(builder.model).toBe(firstModel);
+            expect(await builder.fetch({ key: "a" })).toMatchObject({ hits: 1 });
         } finally {
-            if (Vimcord.getInstance() === firstClient) await firstClient.destroy();
+            closeStandalone(other);
+            openStandalone(plugin);
+            await other.mongoose.disconnect();
         }
     });
 
     it("allows omitting filter on fetchLatest and supports required: true", async () => {
-        const builder = attach(createMongoSchema("latestOptional", { key: String }, { timestamps: true }));
+        const builder = createMongoSchema("latestOptional", { key: String }, { timestamps: true });
         await builder.deleteAll({});
         expect(await builder.fetchLatest()).toBeNull();
         await expect(builder.fetchLatest(undefined, { required: true })).rejects.toThrow(DocumentNotFoundError);
@@ -1137,7 +1111,7 @@ describe("bounded read cache", () => {
 
 describe("explicit write APIs", () => {
     it("validates insertMany without save hooks and uses updateOne query middleware", async () => {
-        const builder = attach(createMongoSchema("middleware", { key: { type: String, required: true } }));
+        const builder = createMongoSchema("middleware", { key: { type: String, required: true } });
         const saved = vi.fn();
         const inserted = vi.fn();
         const updated = vi.fn();
@@ -1161,12 +1135,10 @@ describe("explicit write APIs", () => {
     });
 
     it("runs save middleware on retries and does not retry a different unique index", async () => {
-        const builder = attach(
-            createMongoSchema("uniqueMiddleware", {
-                key: { type: String, required: true, unique: true },
-                other: { type: String, required: true, unique: true }
-            })
-        );
+        const builder = createMongoSchema("uniqueMiddleware", {
+            key: { type: String, required: true, unique: true },
+            other: { type: String, required: true, unique: true }
+        });
         const saves = vi.fn();
         builder.schema.pre("save", function () {
             saves();
@@ -1198,7 +1170,7 @@ describe("explicit write APIs", () => {
     });
 
     it("does not retry a compound index containing the generated path", async () => {
-        const builder = attach(createMongoSchema("compoundUnique", { key: String, guild: String }));
+        const builder = createMongoSchema("compoundUnique", { key: String, guild: String });
         builder.index({ key: 1, guild: 1 }, { unique: true });
         await builder.create({ key: "taken", guild: "same" });
         await builder.model.init();

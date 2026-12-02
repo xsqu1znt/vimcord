@@ -1,10 +1,8 @@
 import type { ClientSession, mongo } from "mongoose";
-import type { MongoosePlugin } from "./MongoosePlugin.js";
 import type { TransactionContext } from "./sessionContext.js";
 
-import { Vimcord } from "vimcord";
+import { findPlugin, resolvePlugin } from "./connection.js";
 import { PLUGIN_NAME } from "./constants.js";
-import { MongoosePluginError } from "./MongoosePluginError.js";
 import { sessionContext } from "./sessionContext.js";
 
 /** The committed callback value or a message from an aborted transaction. */
@@ -40,9 +38,7 @@ export async function useTransaction<T>(
     fn: (session: ClientSession) => Promise<T>,
     options?: mongo.TransactionOptions
 ): Promise<T> {
-    const client = Vimcord.getInstance();
-    if (!client) throw new MongoosePluginError("Vimcord client does not exist");
-    const plugin = client.plugins.get<MongoosePlugin>(PLUGIN_NAME, true);
+    const plugin = resolvePlugin();
     const session = await plugin.mongoose.startSession();
     const context: TransactionContext = { session, writtenCaches: new Map() };
     try {
@@ -72,7 +68,7 @@ export async function transaction<T>(
         if (error instanceof TransactionAbort) return { success: false, error: error.message };
         if (fallback === undefined) throw error;
 
-        Vimcord.getInstance()?.logger.plugin.error(PLUGIN_NAME, `Transaction failed: ${fallback}`, error);
+        findPlugin()?.logger.error(PLUGIN_NAME, `Transaction failed: ${fallback}`, error);
         return { success: false, error: fallback };
     }
 }

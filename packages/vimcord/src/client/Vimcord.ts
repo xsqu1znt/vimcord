@@ -14,6 +14,7 @@ import { ModuleManager } from "@/client/managers/ModuleManager.js";
 import { VimcordError } from "@/errors/VimcordError.js";
 import { PluginManager } from "@/plugins/index.js";
 import { fetchGuild, fetchUser } from "@/utils/clientUtils.js";
+import { endRoutedCollectors } from "@/ux/interactionRouter.js";
 import { applyUxConfig, resetUxConfig, uxConfig } from "@/ux/uxConfig.js";
 import { defaultAppGlobals, defaultStaffGlobals } from "./globals.js";
 import { StatusManager } from "./StatusManager.js";
@@ -27,6 +28,19 @@ export type VimcordEvents = {
     /** Emitted when the Vimcord client becomes ready. */
     ready: [Vimcord];
 };
+
+/**
+ * Steps that differ between `login()` and `vimcord/testing`; everything else in startup is shared.
+ * @internal
+ */
+export interface StartupSteps {
+    /** Runs after every plugin installs, before their `onPluginsInstalled` step. */
+    afterInstall?(): void;
+    /** Registers modules. @default imports the `modules` client option */
+    loadModules?(): Promise<void> | void;
+    /** Connects to Discord. Startup then waits for the client to become ready. */
+    connect(): Promise<void>;
+}
 
 /** Remembers users missing from the staff guild, so failed staff checks don't fetch the member on every command. */
 const STAFF_ROLE_MISS_CACHE = { ttl: 60_000, maxSize: 1_000 } as const;
@@ -196,7 +210,7 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     }
 
     /** Releases everything a failed login acquired so calling `login()` again starts clean. */
-    private async cleanupFailedLogin(): Promise<void> {
+    private async cleanupFailedLogin(connected: boolean): Promise<void> {
         this.loginStarted = false;
         this.modules.unload();
         try {
@@ -204,47 +218,94 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         } catch (cleanupError) {
             this.logger.error("[Vimcord] Failed to clean up plugins after a failed login", cleanupError as Error);
         }
+        if (connected) {
+            endRoutedCollectors(this, "clientDestroy");
+            try {
+                await super.destroy();
+            } catch (cleanupError) {
+                this.logger.error("[Vimcord] Failed to disconnect after a failed login", cleanupError as Error);
+            }
+        }
 
         this.startupBannerHandle?.clear();
         this.startupBannerHandle = undefined;
     }
 
-    /** Installs plugins, loads modules, attaches command routing, and logs in. Defaults to `TOKEN_DEV` in dev mode, otherwise `TOKEN`. */
-    override async login(token?: string): Promise<string> {
+    /**
+     * Runs the startup sequence shared by `login()` and `vimcord/testing`, so both keep the same order:
+     * plugins install, `onPluginsInstalled`, modules load, connect, wait for ready, `onReady`, then command routing.
+     * A failure at any step releases everything acquired so far and rethrows.
+     * @internal
+     */
+    async startClient(steps: StartupSteps): Promise<void> {
         if (this.loginStarted) throw new VimcordError("login() was already called on this client", "CLIENT_ERROR");
         this.loginStarted = true;
 
+        let connected = false;
         try {
             if (this.banner) this.startupBannerHandle = this.logger.startupBanner(this);
 
             // --- Plugins ---
             if (this.plugins.getAll().length) this.logger.log("Loading plugins...");
             await this.plugins.load();
-
-            // Read after plugins so DotEnvPlugin can supply it, but before migrations and other startup work.
-            token ??= this.devMode ? process.env.TOKEN_DEV : process.env.TOKEN;
-            if (!token) {
-                throw new Error(
-                    `TOKEN Missing; ${this.devMode ? "devMode is enabled, but TOKEN_DEV is not set" : "TOKEN not set"}`
-                );
-            }
-
+            steps.afterInstall?.();
             await this.plugins.runInstalledStep();
 
             // --- Modules ---
-            if (this.moduleImports) await this.modules.load(this.moduleImports);
-            this.modules.commands.installListeners(this.commandRouting);
+            if (steps.loadModules) await steps.loadModules();
+            else if (this.moduleImports) await this.modules.load(this.moduleImports);
 
             // --- Gateway ---
             this.logger.log("Logging in to Discord...");
-            return await super.login(token);
+            connected = true;
+            // Listen before connecting: the ready event can fire before `connect()` resolves.
+            let becameReady = false;
+            const markReady = (): void => {
+                becameReady = true;
+            };
+            this.once("clientReady", markReady);
+            try {
+                await steps.connect();
+            } finally {
+                this.off("clientReady", markReady);
+            }
+            if (!becameReady && !this.isReady() && !(await this.awaitReady())) {
+                throw new Error("The client connected but never became ready");
+            }
+
+            // --- Ready ---
+            await this.plugins.runReadyStep();
+            this.modules.commands.installListeners(this.commandRouting);
         } catch (err) {
-            await this.cleanupFailedLogin();
+            await this.cleanupFailedLogin(connected);
             throw new VimcordError(`Failed to login\n╰ ${(err as Error).message}`, "CLIENT_ERROR", { cause: err });
         }
     }
 
-    /** Unloads modules and plugins, restores the default UX config, then destroys the client. */
+    /**
+     * Installs plugins, loads modules, logs in, then attaches command routing once the client is ready and every plugin's `onReady` ran.
+     * Defaults to `TOKEN_DEV` in dev mode, otherwise `TOKEN`.
+     */
+    override async login(token?: string): Promise<string> {
+        let loggedInToken = "";
+        await this.startClient({
+            // Read after plugins so DotEnvPlugin can supply it, but before migrations and other startup work.
+            afterInstall: () => {
+                token ??= this.devMode ? process.env.TOKEN_DEV : process.env.TOKEN;
+                if (!token) {
+                    throw new Error(
+                        `TOKEN Missing; ${this.devMode ? "devMode is enabled, but TOKEN_DEV is not set" : "TOKEN not set"}`
+                    );
+                }
+            },
+            connect: async () => {
+                loggedInToken = await super.login(token);
+            }
+        });
+        return loggedInToken;
+    }
+
+    /** Ends every collector, unloads modules and plugins, restores the default UX config, then destroys the client. */
     override async destroy(): Promise<void> {
         this.startupBannerHandle?.clear();
         this.startupBannerHandle = undefined;
@@ -253,6 +314,8 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         this.staffRoleMisses.clear();
 
         const errors: unknown[] = [];
+        // Ends every collector, prompt, paginator, and modal wait without editing their messages, so no timer outlives the client.
+        endRoutedCollectors(this, "clientDestroy");
         try {
             this.status.destroy();
         } catch (error) {

@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/@vimcord/plugin-mongoose)](https://www.npmjs.com/package/@vimcord/plugin-mongoose)
 
-A plugin-owned Mongoose connection for Vimcord, with inferred schema builders, lean reads, transactions, optional caching, and run-once startup migrations. Use raw Mongoose models when a builder method does not fit.
+A plugin-owned Mongoose connection for Vimcord, with inferred schema builders, lean reads, transactions, optional caching, run-once migrations, standalone scripts, and an in-memory test database. Use raw Mongoose models when a builder method does not fit.
 
 ## Install
 
@@ -34,7 +34,7 @@ Provide `TOKEN` and `MONGO_URI` through your process environment, or load them w
 
 ## Guide
 
-[Connection options, schemas, reads and writes, caching, transactions, and migrations](docs/mongoose.md).
+[Connection options, schemas, reads and writes, caching, transactions, migrations, scripts with `withMongoose`, and testing with `createTestDatabase`](docs/mongoose.md).
 
 [Migration from plugin 1 to 2](https://github.com/xsqu1znt/vimcord/blob/main/packages/vimcord/docs/migration/v5.md#mongoose-plugin-1-to-2).
 

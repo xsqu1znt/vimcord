@@ -29,8 +29,10 @@ export class MetricsPlugin extends VimcordPlugin {
 | `dependencies` | Plugin names that must install first | `[]` |
 | `install(context)` | Set up plugin resources; throw to abort login | Required |
 | `onPluginsInstalled(context)` | Runs during `login()` after all plugins install and token validation succeeds, before modules/gateway | No-op |
+| `onReady(context)` | Runs during `login()` once the client is ready (`client.user` is set), before command listeners attach; throw to disconnect and abort login | No-op |
 | `uninstall()` | Clean up resources on `destroy()` or failed login | No-op |
 
+- `login()` runs: `install` for each plugin, `onPluginsInstalled`, module loading, the gateway connection, `onReady`, then command listeners. It resolves once all of that finishes, so no command runs before `onReady` does.
 - `install` runs in dependency order; `uninstall` runs in reverse. Registered health probes are removed automatically on uninstall.
 - Plugins remain registered after unload so a failed `login()` can be retried.
 - Read installed plugins with `client.plugins.get<MyPlugin>("name")` (or `get<MyPlugin>("name", true)` to throw if not installed), `getAll()`, `has()`, and `isInstalled()`.

@@ -1,12 +1,18 @@
+import type { TestBot } from "vimcord/testing";
+
 import { Vimcord } from "vimcord";
+import { createTestBot } from "vimcord/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MongoosePlugin } from "./MongoosePlugin.js";
 
 let client: Vimcord | undefined;
+let bot: TestBot | undefined;
 
 afterEach(async () => {
     await client?.destroy();
+    await bot?.destroy();
     client = undefined;
+    bot = undefined;
     vi.useRealTimers();
     vi.restoreAllMocks();
 });
@@ -38,19 +44,24 @@ describe("initial MongoDB connection", () => {
             .mockRejectedValueOnce(new Error("Connection refused"))
             .mockRejectedValueOnce(new Error("Connection refused"))
             .mockResolvedValue(plugin.mongoose);
-        const gateway = vi.spyOn(Object.getPrototypeOf(Vimcord.prototype), "login").mockResolvedValue("mock");
-        client = new Vimcord({ intents: [], banner: false, plugins: [plugin] });
-        const result = client.login("mock");
+        const started = createTestBot({ plugins: [plugin] });
         await vi.advanceTimersByTimeAsync(5_000);
-        await result;
+        bot = await started;
         expect(connect).toHaveBeenCalledTimes(4);
         expect(connect).toHaveBeenLastCalledWith(uri, { serverSelectionTimeoutMS: 10_000, ...connectOptions });
-        expect(gateway).toHaveBeenCalledOnce();
         expect(plugin.mongoose.get("strictQuery")).toBe(true);
-        expect(plugin.client).toBe(client);
-        const log = vi.spyOn(client.logger.plugin, "log");
+        expect(plugin.client).toBe(bot.client);
+        const log = vi.spyOn(bot.client.logger.plugin, "log");
         plugin.mongoose.connection.emit("disconnected");
         expect(log).toHaveBeenCalledWith("mongoose", "MongoDB disconnected");
         expect(connect).toHaveBeenCalledTimes(4);
+    });
+
+    it("fails on the first error with maxRetries: 0, without waiting on a backoff", async () => {
+        const plugin = new MongoosePlugin({ uri: "mongodb://mock.invalid/test", maxRetries: 0 });
+        const connect = vi.spyOn(plugin.mongoose, "connect").mockRejectedValue(new Error("Connection refused"));
+        await expect(createTestBot({ plugins: [plugin] })).rejects.toThrow("MongoDB initial connection failed");
+        expect(connect).toHaveBeenCalledOnce();
+        expect(() => new MongoosePlugin({ maxRetries: -1 })).toThrow(/maxRetries must be a non-negative integer/);
     });
 });

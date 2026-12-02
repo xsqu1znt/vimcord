@@ -13,6 +13,7 @@ import { DiscordjsError, DiscordjsErrorCodes, Events, InteractionCollector, Inte
 
 interface Route {
     events: EventEmitter;
+    stop(reason: string): void;
     messageId?: string;
     channelId?: string;
     guildId?: string;
@@ -44,7 +45,7 @@ class InteractionRouter {
     private readonly channels: RouteIndex = new Map();
     private readonly guilds: RouteIndex = new Map();
     private readonly modals: RouteIndex = new Map();
-    private size = 0;
+    private readonly routes = new Set<Route>();
     private readonly handlers = {
         [Events.InteractionCreate]: (i: Interaction) => {
             const routes =
@@ -92,6 +93,7 @@ class InteractionRouter {
         const collector = new InteractionCollector<I>(localClient as unknown as Client<true>, options);
         const route: Route = {
             events,
+            stop: reason => collector.stop(reason),
             messageId: collector.messageId ?? undefined,
             channelId: collector.channelId ?? undefined,
             guildId: collector.guildId ?? undefined,
@@ -101,7 +103,8 @@ class InteractionRouter {
         addRoute(this.channels, route.channelId, route);
         addRoute(this.guilds, route.guildId, route);
         addRoute(this.modals, route.customId, route);
-        if (this.size++ === 0) {
+        this.routes.add(route);
+        if (this.routes.size === 1) {
             const maxListeners = this.client.getMaxListeners();
             if (maxListeners) this.client.setMaxListeners(maxListeners + 1);
             for (const [event, handler] of Object.entries(this.handlers)) this.client.on(event, handler);
@@ -111,7 +114,8 @@ class InteractionRouter {
             removeRoute(this.channels, route.channelId, route);
             removeRoute(this.guilds, route.guildId, route);
             removeRoute(this.modals, route.customId, route);
-            if (--this.size === 0) {
+            this.routes.delete(route);
+            if (!this.routes.size) {
                 for (const [event, handler] of Object.entries(this.handlers)) this.client.off(event, handler);
                 const maxListeners = this.client.getMaxListeners();
                 if (maxListeners) this.client.setMaxListeners(maxListeners - 1);
@@ -119,12 +123,38 @@ class InteractionRouter {
         });
         return collector;
     }
+
+    /** Ends every active route with `reason`, as when the client is destroyed. */
+    endAll(reason: string): void {
+        for (const route of [...this.routes]) route.stop(reason);
+    }
+
+    /** Counts the routes listening on a message, and on a modal custom ID. Used only for diagnostics. */
+    countRoutes(messageId: string | undefined, modalCustomId: string | undefined): { message: number; modal: number } {
+        return {
+            message: messageId ? (this.messages.get(messageId)?.size ?? 0) : 0,
+            modal: modalCustomId ? (this.modals.get(modalCustomId)?.size ?? 0) : 0
+        };
+    }
 }
 
 function getRouter(client: Client): InteractionRouter {
     let router = ROUTERS.get(client);
     if (!router) ROUTERS.set(client, (router = new InteractionRouter(client)));
     return router;
+}
+
+/** Ends every collector, paginator, prompt, and modal wait routed on `client`. Their messages are left as they are. */
+export function endRoutedCollectors(client: Client, reason: string): void {
+    ROUTERS.get(client)?.endAll(reason);
+}
+
+/** Counts the routes listening on a message and on a modal custom ID, for "nobody acknowledged" diagnostics. */
+export function countRoutes(
+    client: Client,
+    target: { messageId?: string; modalCustomId?: string }
+): { message: number; modal: number } {
+    return ROUTERS.get(client)?.countRoutes(target.messageId, target.modalCustomId) ?? { message: 0, modal: 0 };
 }
 
 /** Creates a message collector routed by message ID, using the installed Discord.js lifecycle. */

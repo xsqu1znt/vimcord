@@ -88,6 +88,7 @@ Start with the [topic index and task lookup](docs/index.md).
 - [Embeds](docs/ux/embed.md), [containers](docs/ux/container.md), and [sending](docs/ux/dyna-send.md)
 - [Collectors](docs/ux/collector.md), [paginators](docs/ux/paginator.md), [prompts](docs/ux/prompt.md), and [modals](docs/ux/modal.md)
 - [Writing plugins](docs/plugins.md)
+- [Testing with `vimcord/testing`](docs/testing.md)
 - [Migration from Vimcord 4 to 5](docs/migration/v5.md)
 
 Optional plugins: [dotenv](https://www.npmjs.com/package/@vimcord/plugin-dotenv) and [Mongoose](https://www.npmjs.com/package/@vimcord/plugin-mongoose).

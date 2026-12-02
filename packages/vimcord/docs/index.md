@@ -13,7 +13,8 @@
 | Prompts | [ux/prompt.md](ux/prompt.md) | `promptMessage`, confirm/reject/extra buttons, resolution |
 | Modals | [ux/modal.md](ux/modal.md) | `BetterModal`, typed inputs, awaiting submissions |
 | Sending | [ux/dyna-send.md](ux/dyna-send.md) | `dynaSend`, target inference, `method` overrides, return types |
-| Plugins | [plugins.md](plugins.md) | Writing `VimcordPlugin` subclasses and health probes |
+| Plugins | [plugins.md](plugins.md) | Writing `VimcordPlugin` subclasses, lifecycle hooks, and health probes |
+| Testing | [testing.md](testing.md) | `vimcord/testing`: `createTestBot`, test users, turns, intercepts, cleanup |
 | Migration | [migration/v5.md](migration/v5.md) | Upgrading from Vimcord 4 and `@vimcord/plugin-mongoose` 1 |
 
 Official plugins:

@@ -15,6 +15,7 @@ import { Routes } from "discord.js";
 import { matchesEnvironment } from "@/abstracts/AbstractModule.js";
 import { mapWithConcurrency } from "@/utils/arr.js";
 import { resolveGuildId } from "@/utils/clientUtils.js";
+import { isTrackingWork, reportWork } from "@/utils/workTracker.js";
 import {
     createApplicationCommandKey,
     createApplicationCommandSignature,
@@ -122,7 +123,18 @@ export class CommandManager {
 
         const { prefix } = options;
         if (typeof prefix === "function") {
-            this.messageListener = message => this.dispatchWithResolver(message, prefix, options);
+            this.messageListener = message => {
+                const dispatched = this.dispatchWithResolver(message, prefix, options);
+                // A resolver may await I/O before a command runs, so `vimcord/testing` waits for it too.
+                if (dispatched instanceof Promise && isTrackingWork()) {
+                    reportWork(
+                        message,
+                        dispatched.then(() => ({})),
+                        "routing"
+                    );
+                }
+                return dispatched;
+            };
         } else if (prefix?.length || options.allowMention) {
             const prefixes = typeof prefix === "string" ? [prefix] : (prefix ?? []);
             this.messageListener = message => this.dispatchMessage(message, prefixes, options);
