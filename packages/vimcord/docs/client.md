@@ -12,7 +12,7 @@ const client = new Vimcord({
     name: "Example Bot",
     plugins: [new DotEnvPlugin()],
     prefix: "!",
-    modules: "./src",
+    modules: "./",
     ux: { embedColor: "Blue", command: { error: null } }
 });
 
@@ -61,7 +61,7 @@ When `syncCommands` is `true`, readiness syncs global commands and then guild co
 
 ## Module directories
 
-Pass a directory string (`modules: "./src"`) to scan recursively for conventional suffixes: `.slash`, `.prefix`, `.mctx`, `.uctx`, and `.event`. Missing types are fine in string mode; a missing root directory aborts `login()`.
+Pass a directory string (`modules: "./"`, relative to the entry file) to scan recursively for conventional suffixes: `.slash`, `.prefix`, `.mctx`, `.uctx`, and `.event`. Missing types are fine in string mode; a missing root directory aborts `login()`.
 
 For custom layouts, pass an object with `slashCommands`, `prefixCommands`, `messageContextCommands`, `userContextCommands`, and `events`. Each entry requires:
 

@@ -49,14 +49,12 @@ Type checks and a focused smoke test cover this repo. Write a test when the chan
 
 ## Module registration
 
-`login()` runs `ModuleManager.load()` once, from the constructor's `modules` option. Each entry's `suffix` is required and filters filenames:
+`login()` runs `ModuleManager.load()` once, from the constructor's `modules` option, resolved relative to the entry file. It takes two forms:
 
-- `null`: every `.ts`/`.js` file in `dir`, except `.d.ts`, is imported as that entry's module type, so a helper file in that folder fails boot.
-- A suffix or list: only filenames ending in one before `.ts`/`.js` are imported. Everything else is skipped silently, which is how helper files live next to modules.
+- A root directory string (`modules: "./"`): one recursive walk imports files by conventional suffix (`.slash`, `.prefix`, `.mctx`, `.uctx`, `.event` before `.ts`/`.js`). Other files are skipped and a type with no files is fine; only a missing root aborts.
+- A per-type object (`{ slashCommands: { dir, suffix }, ... }`): each entry's `suffix` is required. `null` imports every `.ts`/`.js` file in `dir` except `.d.ts`, so a helper file there fails boot; a suffix or list imports only matching files and skips the rest silently. A missing directory or zero matches aborts.
 
-A missing directory, zero matches, a failed import, or a default export that isn't that entry's module type aborts login with the file or folder named.
-
-Suffixes are conventional, not enforced by the framework: `.slash.ts`, `.prefix.ts`, `.mctx.ts`, `.uctx.ts`, `.event.ts`.
+In both forms, a failed import, a default export that isn't that type's module class, a duplicate module ID, or a command name or prefix alias another command of the same type already uses aborts login with the file, folder, or command named.
 
 ## Working with us
 

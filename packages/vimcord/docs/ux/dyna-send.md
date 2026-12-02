@@ -44,5 +44,5 @@ await dynaSend(channel, { components: [new BetterContainer().addText("Ready")], 
 ## Return types
 
 - Fresh interaction replies return `null` unless `withResponse: true`. Message, channel, DM, follow-up, and edit sends always return the `Message`.
-- Targets that identify the invoking user (interactions, human messages, users, members) return `TriggeredMessage`, allowing [BetterCollector](collector.md) to infer `participants`. Guild channel sends and `method: "edit"` return a plain `Message`.
+- Targets that identify the invoking user (interactions, human messages, users, members) return `TriggeredMessage`, allowing [BetterCollector](collector.md) to infer `participants`. That includes `dynaSend(interaction, { method: "edit" })`; editing a `Message` and sending to a guild channel return a plain `Message`.
 - `BetterEmbed` and `BetterContainer` expose `.send()`, `.followUp()`, and `.edit()` with the same rules. `Paginator` and `promptMessage` always set `withResponse: true`.
