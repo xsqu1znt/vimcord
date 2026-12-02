@@ -85,12 +85,12 @@ export function createInfoCLICommands(): CLICommand[] {
                 const memory = process.memoryUsage();
                 const data = {
                     client: {
-                        application: client.$name,
-                        applicationVersion: client.$version,
+                        application: client.name,
+                        applicationVersion: client.version,
                         discordUser: client.user?.tag ?? null,
                         discordUserId: client.user?.id ?? null,
                         ready: client.isReady(),
-                        environment: client.$devMode ? "development" : "production",
+                        environment: client.devMode ? "development" : "production",
                         uptimeMs: client.uptime,
                         gatewayLatencyMs: client.ws.ping >= 0 ? client.ws.ping : null,
                         shardCount: client.ws.shards.size

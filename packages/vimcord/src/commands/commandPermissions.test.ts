@@ -16,7 +16,7 @@ const STAFF_DEFAULTS: StaffGlobals = { users: [], roles: [], guildId: null };
 
 function createClient(staff: StaffGlobals = STAFF_DEFAULTS) {
     return {
-        globals: { staff },
+        staff,
         fetchGuild: vi.fn(async () => null),
         getStaffGuildRoleIds: vi.fn<() => Promise<string[]>>(async () => [])
     };
@@ -216,7 +216,7 @@ describe("testCommandPermissions", () => {
         const client = createClient({ ...STAFF_DEFAULTS, roles: ["staff"] });
         const ctx = createInteractionContext(client);
         expect(testCommandPermissions(ctx, { access: { roles: ["helper"], staff: true } })).toMatchObject({ passed: false });
-        client.globals.staff.guildId = "staff-guild";
+        client.staff.guildId = "staff-guild";
         expect(testCommandPermissions(ctx, { access: { users: ["user"], roles: ["helper"], staff: true } })).toEqual({
             passed: true
         });

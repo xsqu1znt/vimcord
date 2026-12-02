@@ -17,7 +17,7 @@ export type ModuleTestResult<Passed extends boolean = boolean> = Passed extends 
           error?: Error;
       };
 
-/** The environment a module may run in, tested against the client's `$devMode`. */
+/** The environment a module may run in, tested against the client's `devMode`. */
 export type ModuleEnvironment = "development" | "production" | "both";
 
 /** Why an invocation stopped before reaching its handler. */
@@ -204,7 +204,7 @@ export abstract class AbstractModule<
 
     // --- Tests & Rules ---
     protected testEnvironment(ctx: HookCTX): ModuleTestResult {
-        const devMode = ctx.client.$devMode;
+        const devMode = ctx.client.devMode;
         if (matchesEnvironment(this.environment, devMode)) return { passed: true };
         return { passed: false, reason: `Client is in ${devMode ? "development" : "production"} mode` };
     }

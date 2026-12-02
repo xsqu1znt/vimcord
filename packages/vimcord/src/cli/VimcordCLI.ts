@@ -115,7 +115,7 @@ export class VimcordCLI {
     /** Attaches the client unless it opted out with `cli: false`. */
     syncClient(client: Vimcord): void {
         if (!this.started || VimcordClient.getInstance() !== client) return;
-        this.client = client.globals.app.cli ? client : null;
+        this.client = client.cli ? client : null;
     }
 
     private detachClient(client: Vimcord): void {

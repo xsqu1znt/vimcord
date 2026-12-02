@@ -162,7 +162,7 @@ describe("AbstractModule stages", () => {
 
     it("blocks outside its environment, sending the block to onBlocked and never to onError", async () => {
         const execute = vi.fn();
-        const client = { ...createClient(), $devMode: true };
+        const client = { ...createClient(), devMode: true };
         const onBlocked = vi.fn();
         const observed = new TestModule({ name: "env", environment: "production", execute, hooks: { onBlocked } });
         observed.inject(client);

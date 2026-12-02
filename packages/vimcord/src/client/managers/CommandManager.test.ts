@@ -99,7 +99,7 @@ function deferred() {
 function createRegistrationClient() {
     return {
         user: { id: "app" },
-        $devMode: false,
+        devMode: false,
         isReady: () => true,
         awaitReady: async () => true,
         guilds: { cache: new Collection(Array.from({ length: 12 }, (_, i) => [`guild-${i}`, { id: `guild-${i}` }])) },
@@ -424,7 +424,7 @@ describe("CommandManager logging", () => {
             })
         );
 
-        client.globals.app.commandLogging = true;
+        client.commandLogging = true;
         await client.modules.commands.dispatchMessage(createMessage(), ["!"]);
         expect(client.logger.commandUsed).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -433,7 +433,7 @@ describe("CommandManager logging", () => {
         );
 
         vi.mocked(client.logger.commandUsed).mockClear();
-        client.globals.app.commandLogging = false;
+        client.commandLogging = false;
         await client.modules.commands.dispatchMessage(createMessage(), ["!"]);
         expect(client.logger.commandUsed).not.toHaveBeenCalled();
     });

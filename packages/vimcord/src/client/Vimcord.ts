@@ -3,7 +3,7 @@ import type { GlobalCommandHooks } from "@/commands/commandHooks.js";
 import type { VimcordPlugin } from "@/plugins/Plugin.js";
 import type { PartialDeep } from "@/types/helpers.js";
 import type { UxConfig } from "@/ux/uxConfig.js";
-import type { AppGlobals, StaffOptions, VimcordGlobals } from "./globals.js";
+import type { AppGlobals, StaffGlobals, StaffOptions } from "./globals.js";
 import type { CommandPrefix, CommandRoutingOptions } from "./managers/CommandManager.js";
 import type { AppModules } from "./managers/ModuleManager.js";
 import type { VimcordStartupBannerHandle } from "./VimcordLogger.js";
@@ -14,9 +14,9 @@ import { ModuleManager } from "@/client/managers/ModuleManager.js";
 import { VimcordError } from "@/errors/VimcordError.js";
 import { PluginManager } from "@/plugins/index.js";
 import { fetchGuild, fetchUser } from "@/utils/clientUtils.js";
-import { mergeDeep } from "@/utils/obj.js";
+import { getDevMode } from "@/utils/process.js";
 import { applyUxConfig, resetUxConfig, uxConfig } from "@/ux/uxConfig.js";
-import { defaultAppGlobals, defaultStaffGlobals } from "./globals.js";
+import { defaultStaffGlobals, resolveDefaultVersion } from "./globals.js";
 import { StatusManager } from "./StatusManager.js";
 import { VimcordLogger } from "./VimcordLogger.js";
 
@@ -31,7 +31,7 @@ export type VimcordEvents = {
 
 /** Discord.js client options plus Vimcord's own settings, all flat. */
 export interface VimcordClientOptions extends ClientOptions, Partial<AppGlobals> {
-    /** Bot staff, read back through `client.globals.staff`. */
+    /** Bot staff, read back through `client.staff`. */
     staff?: StaffOptions;
     /** Plugins installed by login in dependency order. @default [] */
     plugins?: VimcordPlugin[];
@@ -64,8 +64,20 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     /** Logger for this client's lifecycle and commands. */
     readonly logger: VimcordLogger;
 
-    /** Mutable application, staff, and command hook settings. */
-    readonly globals: VimcordGlobals;
+    /** Bot name displayed in logs and the startup banner. */
+    name: string;
+    /** Bot version displayed in logs. */
+    version: string;
+    /** Logs delivery, preparation, and execution timings for completed commands. */
+    commandLogging: boolean;
+    /** Whether this client attaches to an initialized process CLI. */
+    readonly cli: boolean;
+    /** Whether the startup ASCII banner prints during login. */
+    readonly banner: boolean;
+    /** Resolved staff users, roles, and staff guild. */
+    readonly staff: StaffGlobals;
+    /** Global command hooks shared across commands. */
+    hooks: GlobalCommandHooks | undefined;
 
     /** Plugin registration and lifecycle manager. */
     readonly plugins: PluginManager;
@@ -74,6 +86,8 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     /** Presence profile and rotation manager. */
     readonly status: StatusManager;
 
+    private _devMode: boolean;
+    private _verbose: boolean;
     private readonly awaitReadyWaiters = new Set<(ready: boolean) => void>();
     private readonly handleAwaitReady = (): void => this.resolveAwaitReady(true);
     private startupBannerHandle: VimcordStartupBannerHandle | undefined;
@@ -86,13 +100,13 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         if (Vimcord.instance) throw new VimcordError("Only one Vimcord client can exist in a process", "CLIENT_ERROR");
 
         const {
-            name,
+            name = "Discord Bot",
             version,
-            devMode,
-            verbose,
-            commandLogging,
-            cli,
-            banner,
+            devMode = getDevMode(),
+            verbose = false,
+            commandLogging = true,
+            cli = true,
+            banner = true,
             staff,
             plugins,
             modules,
@@ -106,24 +120,20 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
 
         super(clientOptions);
 
-        this.globals = {
-            app: mergeDeep(defaultAppGlobals(version), {
-                name,
-                version,
-                devMode,
-                verbose,
-                commandLogging,
-                cli,
-                banner
-            }),
-            staff: { ...defaultStaffGlobals(), ...staff },
-            hooks
-        };
+        this.name = name;
+        this.version = resolveDefaultVersion(version);
+        this._devMode = devMode;
+        this._verbose = verbose;
+        this.commandLogging = commandLogging;
+        this.cli = cli;
+        this.banner = banner;
+        this.staff = { ...defaultStaffGlobals(), ...staff };
+        this.hooks = hooks;
         this.moduleImports = modules;
         this.commandRouting = { prefix, allowMention };
-        applyUxConfig({ ...ux, devMode: this.globals.app.devMode });
+        applyUxConfig({ ...ux, devMode });
 
-        this.logger = new VimcordLogger({ verbose: this.globals.app.verbose });
+        this.logger = new VimcordLogger({ verbose });
 
         this.plugins = new PluginManager(this, plugins);
         this.modules = new ModuleManager(this);
@@ -141,37 +151,21 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         });
     }
 
-    /** Current app name. */
-    get $name() {
-        return this.globals.app.name;
+    /** Current dev mode state. Updating it also syncs UX colors. */
+    get devMode(): boolean {
+        return this._devMode;
     }
-    set $name(name: string) {
-        this.globals.app.name = name;
-    }
-
-    /** Current app version. */
-    get $version() {
-        return this.globals.app.version;
-    }
-    set $version(version: string) {
-        this.globals.app.version = version;
-    }
-
-    /** Current dev mode state. */
-    get $devMode() {
-        return this.globals.app.devMode;
-    }
-    set $devMode(mode: boolean) {
-        this.globals.app.devMode = mode;
+    set devMode(mode: boolean) {
+        this._devMode = mode;
         uxConfig.devMode = mode;
     }
 
-    /** Current verbose mode state. */
-    get $verbose() {
-        return this.globals.app.verbose;
+    /** Current verbose logging state. Updating it also updates the client logger. */
+    get verbose(): boolean {
+        return this._verbose;
     }
-    set $verbose(mode: boolean) {
-        this.globals.app.verbose = mode;
+    set verbose(mode: boolean) {
+        this._verbose = mode;
         this.logger.setVerbose(mode);
     }
 
@@ -218,17 +212,17 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
         this.loginStarted = true;
 
         try {
-            if (this.globals.app.banner) this.startupBannerHandle = this.logger.startupBanner(this);
+            if (this.banner) this.startupBannerHandle = this.logger.startupBanner(this);
 
             // --- Plugins ---
             if (this.plugins.getAll().length) this.logger.log("Loading plugins...");
             await this.plugins.load();
 
             // Read after plugins so DotEnvPlugin can supply it, but before migrations and other startup work.
-            token ??= this.$devMode ? process.env.TOKEN_DEV : process.env.TOKEN;
+            token ??= this.devMode ? process.env.TOKEN_DEV : process.env.TOKEN;
             if (!token) {
                 throw new Error(
-                    `TOKEN Missing; ${this.$devMode ? "devMode is enabled, but TOKEN_DEV is not set" : "TOKEN not set"}`
+                    `TOKEN Missing; ${this.devMode ? "devMode is enabled, but TOKEN_DEV is not set" : "TOKEN not set"}`
                 );
             }
 
@@ -332,19 +326,17 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
     }
 
     /**
-     * Fetches the role IDs a user holds in the configured staff guild, regardless of the guild a command is invoked in.
+     * Resolves the role IDs a user holds in the configured staff guild, regardless of the guild a command is invoked in. Uses Discord.js's member cache and shares concurrent lookups for the same user.
      * @param userId The ID of the user to check
      */
     async getStaffGuildRoleIds(userId: string): Promise<string[]> {
-        const staff = this.globals.staff;
-        if (!staff.guildId) return [];
+        if (!this.staff.guildId) return [];
 
-        // Concurrent command checks for one user share the pending lookup. The result is not cached.
         const pending = this.pendingStaffRoleLookups.get(userId);
         if (pending) return await pending;
 
         const lookup = (async () => {
-            const guild = await this.fetchGuild(staff.guildId);
+            const guild = await this.fetchGuild(this.staff.guildId);
             const member = await guild?.members.fetch(userId).catch(() => null);
             return member ? [...member.roles.cache.keys()] : [];
         })();
@@ -362,11 +354,10 @@ export class Vimcord<Ready extends boolean = boolean> extends Client<Ready> {
      * @param userId The ID of the user to test
      */
     async isBotStaff(userId: string): Promise<boolean> {
-        const staff = this.globals.staff;
-        if (staff.users.includes(userId)) return true;
-        if (!staff.roles.length) return false;
+        if (this.staff.users.includes(userId)) return true;
+        if (!this.staff.roles.length) return false;
 
         const staffGuildRoleIds = await this.getStaffGuildRoleIds(userId);
-        return staff.roles.some(roleId => staffGuildRoleIds.includes(roleId));
+        return this.staff.roles.some(roleId => staffGuildRoleIds.includes(roleId));
     }
 }

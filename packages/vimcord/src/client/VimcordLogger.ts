@@ -91,7 +91,7 @@ export class VimcordLogger extends Logger {
             return `${border("│")}  ${key}${" ".repeat(spacing)}${val}  ${border("│")}`;
         };
         const spacer = `${border("│")}${" ".repeat(Math.max(0, consoleWidth - 2))}${border("│")}`;
-        const mode = client.$devMode
+        const mode = client.devMode
             ? ansis.bold.bgHex(colors.caution)("  ⚠ DEV_MODE  ")
             : ansis.bold.bgHex(colors.primary)("  PRODUCTION  ");
         const node = `Node ${process.version}  `;
@@ -105,7 +105,7 @@ export class VimcordLogger extends Logger {
             row("📦 Context Commands", contextCount.toString())
         ];
         const pluginRows = plugins.map(plugin => row("🔌 PLUGIN", plugin.name));
-        const footerLabel = `${border("╰──[")} ${ansis.bold(client.$name)} ${muted(`v${client.$version}`)} ${border("]")}`;
+        const footerLabel = `${border("╰──[")} ${ansis.bold(client.name)} ${muted(`v${client.version}`)} ${border("]")}`;
         const footerLine = `${footerLabel}${border("─".repeat(Math.max(0, consoleWidth - stripAnsi(footerLabel).length - 1)))}${border("╯")}`;
 
         return [

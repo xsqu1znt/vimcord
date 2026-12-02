@@ -66,10 +66,9 @@ export type { PaginatorChapterInput, PaginateEvent, PaginatorResolveContext, Pag
 export { promptMessage } from "./ux/prompt.js";
 export type { PromptStatus, PromptMessageOptions, PromptMessageResult, PromptResolveContext } from "./ux/prompt.js";
 export type { ResolveAction, ResolvePayload, OnResolve } from "./ux/shared.js";
-export { fetchRole, fetchMember } from "./ux/tools.js";
 export type { UxConfig } from "./ux/uxConfig.js";
 export { stripAnsi, DEFAULT_COLORS, Logger } from "./utils/Logger.js";
 export type { LoggerOptions, LoaderOptions, LoaderHandle } from "./utils/Logger.js";
-export { fetchGuild, fetchUser } from "./utils/clientUtils.js";
+export { fetchGuild, fetchUser, fetchRole, fetchMember } from "./utils/clientUtils.js";
 export { getPackageVersion } from "./utils/packageVersion.js";
 export { getDevMode } from "./utils/process.js";

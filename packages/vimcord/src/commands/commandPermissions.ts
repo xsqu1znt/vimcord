@@ -219,7 +219,7 @@ export function testCommandPermissions<K extends CommandModuleType>(
     const user = isMessage ? source.author : source.user;
     const guildId = source.guildId;
     const member = source.member as CommandMember;
-    const staff = ctx.client.globals.staff;
+    const staff = ctx.client.staff;
     const access = restrictions.access ?? {};
 
     // --- Hard restrictions ---

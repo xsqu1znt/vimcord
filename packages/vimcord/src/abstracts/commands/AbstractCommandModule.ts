@@ -88,7 +88,7 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
 
     /** Dispatches a matched command, logging its fixed timings when enabled. */
     dispatch(...args: CommandModuleArgs<T>): Promise<boolean> {
-        const logging = this.client!.globals.app.commandLogging;
+        const logging = this.client!.commandLogging;
         const startedAt = logging ? performance.now() : undefined;
         const recognizedAt = logging ? Date.now() : undefined;
 
@@ -201,13 +201,13 @@ export abstract class AbstractCommandModule<T extends CommandModuleType> extends
 
     /** Returns the module's hook, else the client's hook for this command kind, else the client's shared hook. */
     protected override getHook<K extends keyof CommandModuleHooks<T>>(hook: K): CommandModuleHooks<T>[K] | undefined {
-        const globals = this.client?.globals.hooks;
+        const globals = this.client?.hooks;
         return this.hooks[hook] ?? getCommandHooks(this.type, globals)?.[hook] ?? getSharedCommandHooks<T>(globals)?.[hook];
     }
 
     /** Runs the client's shared gate, then its gate for this kind, then the module's, so no narrower gate can skip a wider one. */
     protected override async runBefore(ctx: CommandModuleHookContext<T>): Promise<boolean> {
-        const globals = this.client?.globals.hooks;
+        const globals = this.client?.hooks;
         const shared = getSharedCommandHooks<T>(globals)?.before;
         if (shared && !(await this.callBefore(shared, ctx))) return false;
         const kind = getCommandHooks(this.type, globals)?.before;

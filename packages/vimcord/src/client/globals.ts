@@ -1,19 +1,6 @@
-import type { GlobalCommandHooks } from "@/commands/index.js";
-
 import { getDevMode, getPackageJson } from "@/utils/process.js";
 
-/** Application settings, staff configuration, and global command hooks. */
-export interface VimcordGlobals {
-    /** App globals. */
-    app: AppGlobals;
-    /** Staff globals. */
-    staff: StaffGlobals;
-
-    /** Command hook globals. */
-    hooks?: GlobalCommandHooks;
-}
-
-/** Mutable application settings exposed by the client. */
+/** Application settings configured on the Vimcord client. */
 export interface AppGlobals {
     /** Bot name displayed in logs and the startup banner. @default "Discord Bot" */
     name: string;
@@ -65,22 +52,20 @@ export type StaffOptions = {
       }
 );
 
-export const defaultAppGlobals = (explicitVersion?: string): AppGlobals => {
-    const version =
-        explicitVersion ??
-        (() => {
-            const packageJson = getPackageJson();
-            return typeof packageJson.version === "string" ? packageJson.version : "1.0.0";
-        })();
-    return {
-        name: "Discord Bot",
-        version,
-        devMode: getDevMode(),
-        verbose: false,
-        commandLogging: true,
-        cli: true,
-        banner: true
-    };
+export const resolveDefaultVersion = (explicitVersion?: string): string => {
+    if (explicitVersion !== undefined) return explicitVersion;
+    const packageJson = getPackageJson();
+    return typeof packageJson.version === "string" ? packageJson.version : "1.0.0";
 };
+
+export const defaultAppGlobals = (explicitVersion?: string): AppGlobals => ({
+    name: "Discord Bot",
+    version: resolveDefaultVersion(explicitVersion),
+    devMode: getDevMode(),
+    verbose: false,
+    commandLogging: true,
+    cli: true,
+    banner: true
+});
 
 export const defaultStaffGlobals = (): StaffGlobals => ({ users: [], roles: [], guildId: null });

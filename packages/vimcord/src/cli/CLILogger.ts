@@ -19,7 +19,7 @@ export type CLITableRow = Readonly<Record<string, string | number | null | undef
 
 /** Formats a concise human-readable target for CLI output. */
 export function formatCLIClientTarget(client: Vimcord): string {
-    return client.user ? `${client.$name} / ${client.user.tag}` : client.$name;
+    return client.user ? `${client.name} / ${client.user.tag}` : client.name;
 }
 
 const DEFAULT_TABLE_WIDTH = 100;

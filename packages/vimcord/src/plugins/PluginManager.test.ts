@@ -7,7 +7,7 @@ import { PluginManager } from "./PluginManager.js";
 
 function createClient(): Vimcord {
     return {
-        $name: "TestBot",
+        name: "TestBot",
         logger: { debug: vi.fn(), plugin: { error: vi.fn() } }
     } as unknown as Vimcord;
 }

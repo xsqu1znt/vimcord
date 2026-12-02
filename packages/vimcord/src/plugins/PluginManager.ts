@@ -94,7 +94,7 @@ export class PluginManager {
     get<T extends VimcordPlugin>(name: string, installed?: boolean): T | undefined {
         const plugin = this.plugins.get(name) as T | undefined;
         if (installed && !this.isInstalled(name)) {
-            throw new PluginError(`Plugin '${name}' is not installed on '${this.client.$name}'`);
+            throw new PluginError(`Plugin '${name}' is not installed on '${this.client.name}'`);
         }
 
         return plugin;

@@ -21,9 +21,9 @@ export interface VimcordStatusProfile {
 
 /** Optional environment-specific status profiles. At least one profile is required by `VimcordStatusConfig`. */
 export interface VimcordEnvironmentStatusConfig {
-    /** Status profile used when `client.$devMode` is false. */
+    /** Status profile used when `client.devMode` is false. */
     production?: VimcordStatusProfile;
-    /** Status profile used when `client.$devMode` is true. */
+    /** Status profile used when `client.devMode` is true. */
     development?: VimcordStatusProfile;
 }
 
@@ -137,7 +137,7 @@ export class StatusManager {
         if ("activity" in status) return status;
 
         // Environment profiles are intentionally exact; an omitted current profile leaves the presence blank.
-        return (this.client.$devMode ? status.development : status.production) ?? null;
+        return (this.client.devMode ? status.development : status.production) ?? null;
     }
 
     /** Starts rotation or refreshes a single function name at the profile interval. */

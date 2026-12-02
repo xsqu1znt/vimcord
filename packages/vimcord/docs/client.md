@@ -48,7 +48,7 @@ With `syncCommands`, readiness syncs global commands, then guild commands in the
 
 `/register global` and `/register guild <guilds...|all>` sync the same way. Guild targets get every matching command except those registered to other guilds. With `--names`, `--category`, or `--tag`, the push only creates and patches; nothing outside the filter is deleted. `/unregister` clears a whole scope.
 
-`awaitReady(timeout = 60_000)` resolves to a boolean. Mutable accessors are `$name`, `$version`, `$devMode`, and `$verbose`. Changing `$devMode` also updates UX colors; reapply status to select another environment profile.
+`awaitReady(timeout = 60_000)` resolves to a boolean. Client settings are flat on the instance: `name`, `version`, `devMode`, `verbose`, `commandLogging`, `cli`, `banner`, `staff`, and `hooks`. Changing `devMode` also updates UX colors; changing `verbose` updates the client logger. Reapply status to select another environment profile.
 
 `ux` is merged over the built-in UX defaults at construction; its dev-mode flag follows `devMode`. `destroy()` restores the built-in UX defaults, so the next client starts from its own `ux`.
 
@@ -74,7 +74,7 @@ const staff: StaffOptions = { users: [OWNER_ID, STAFF_ID], roles: [STAFF_ROLE_ID
 | `roles` | Role IDs checked in `guildId`; requires `guildId` | `[]` |
 | `guildId` | Guild for staff roles and command access role fallbacks | `null` after resolution |
 
-`client.isBotStaff(userId)` checks users, then configured staff roles. `client.getStaffGuildRoleIds(userId)` fetches current roles and shares concurrent lookups without retaining results. Staff access is a command grant through `access: { staff: true }`; it does not bypass other hard restrictions.
+`client.isBotStaff(userId)` checks users, then configured staff roles. `client.getStaffGuildRoleIds(userId)` reads roles through Discord.js's staff-guild member cache and shares concurrent fetches for the same user. Staff access is a command grant through `access: { staff: true }`; it does not bypass other hard restrictions.
 
 ## Status
 
@@ -136,7 +136,7 @@ setupCLI().addCommand({
     async execute({ client, logger, args, flags }) {
         if (!client) throw new Error("No client attached");
         await reloadConfig({ force: hasCLIFlag(flags, "force"), file: args[0] });
-        logger.line(`Reloaded config for ${client.$name}`);
+        logger.line(`Reloaded config for ${client.name}`);
     }
 });
 

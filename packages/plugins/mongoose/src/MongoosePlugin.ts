@@ -102,7 +102,7 @@ export class MongoosePlugin extends VimcordPlugin {
             throw new MongoosePluginError("Cannot connect to MongoDB: Plugin has not been installed yet");
         }
 
-        const devMode = this.client.$devMode;
+        const devMode = this.client.devMode;
         const connectionUri = this.uri ?? (devMode ? process.env.MONGO_URI_DEV : process.env.MONGO_URI);
         if (!connectionUri) {
             throw new MongoosePluginError(

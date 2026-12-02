@@ -218,14 +218,14 @@ describe("Vimcord.login startup", () => {
         expect(client.options).toMatchObject({ closeTimeout: 1234 });
         expect(client.options).not.toHaveProperty("name");
         expect(client.options).not.toHaveProperty("staff");
-        expect(client.$name).toBe("Bot");
-        expect(client.globals.staff.users).toEqual(["1"]);
+        expect(client.name).toBe("Bot");
+        expect(client.staff.users).toEqual(["1"]);
     });
 
     it("falls back to version 1.0.0 when package.json is absent from cwd", () => {
         vi.spyOn(process, "cwd").mockReturnValue("/nonexistent-vimcord-dir");
         const client = createClient();
-        expect(client.$version).toBe("1.0.0");
+        expect(client.version).toBe("1.0.0");
     });
 });
 
@@ -281,11 +281,11 @@ describe("Vimcord command sync", () => {
 });
 
 describe("Vimcord ux option", () => {
-    it("applies embedColorDev from the constructor option and the $devMode setter", () => {
+    it("applies embedColorDev from the constructor option and the devMode setter", () => {
         const client = createClient({ devMode: true, ux: { embedColor: "#111111", embedColorDev: "#222222" } });
         expect(resolveEmbedColor()).toBe("#222222");
 
-        client.$devMode = false;
+        client.devMode = false;
         expect(resolveEmbedColor()).toBe("#111111");
     });
 

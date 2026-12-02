@@ -6,7 +6,7 @@ import { StatusManager } from "./StatusManager.js";
 
 function createClient() {
     return Object.assign(new EventEmitter(), {
-        $devMode: false,
+        devMode: false,
         awaitReady: vi.fn().mockResolvedValue(true),
         isReady: () => true,
         logger: { debug: vi.fn(), error: vi.fn(), warn: vi.fn() },
@@ -126,7 +126,7 @@ describe("StatusManager", () => {
         expect(client.user.setPresence).toHaveBeenLastCalledWith(
             expect.objectContaining({ activities: [{ name: "$USER_COUNT $GUILD_COUNT $INVITE $STAFF_GUILD_MEMBER_COUNT" }] })
         );
-        client.$devMode = true;
+        client.devMode = true;
         await manager.set({ production: { activity: { name: "Production" } } });
         expect(client.user.setActivity).toHaveBeenCalledOnce();
     });

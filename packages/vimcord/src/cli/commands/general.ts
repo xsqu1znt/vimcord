@@ -53,8 +53,8 @@ export function createGeneralCLICommands(): CLICommand[] {
             requiresClient: false,
             execute: ({ logger, client, flags }) => {
                 const data = {
-                    application: client?.$name ?? null,
-                    applicationVersion: client?.$version ? `v${client.$version}` : null,
+                    application: client?.name ?? null,
+                    applicationVersion: client?.version ? `v${client.version}` : null,
                     vimcordVersion: `v${getVimcordPackageVersion()}`,
                     node: process.version
                 };

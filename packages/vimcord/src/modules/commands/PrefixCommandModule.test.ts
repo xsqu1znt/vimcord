@@ -18,7 +18,9 @@ function createClient() {
     return {
         isReady: () => true,
         logger: { debug: vi.fn(), error: vi.fn(), options: { verbose: false } },
-        globals: { app: defaultAppGlobals(), staff: defaultStaffGlobals(), hooks: undefined }
+        ...defaultAppGlobals(),
+        staff: defaultStaffGlobals(),
+        hooks: undefined
     } as unknown as Vimcord;
 }
 
@@ -110,7 +112,7 @@ describe("PrefixCommandModule subcommands", () => {
         const handler = vi.fn(() => "bought");
         const module = new PrefixCommandModule({ name: "buy", subcommands: { frame: { execute: handler } } });
         const client = createClient();
-        client.globals.hooks = { prefix: { before } };
+        client.hooks = { prefix: { before } };
         module.inject(client);
 
         expect(await module.run(createMessage("!buy frame Red"), "!", "buy")).toBe("bought");
@@ -135,7 +137,7 @@ describe("PrefixCommandModule subcommands", () => {
             calls.push("client");
             return true;
         });
-        client.globals.hooks = { prefix: { before: clientBefore } };
+        client.hooks = { prefix: { before: clientBefore } };
         module.inject(client);
 
         await module.run(createMessage("!buy"), "!", "buy");
@@ -159,7 +161,7 @@ describe("PrefixCommandModule subcommands", () => {
             hooks: { onBlocked: local }
         });
         const client = createClient();
-        client.globals.hooks = { prefix: { onBlocked: global } };
+        client.hooks = { prefix: { onBlocked: global } };
         module.inject(client);
 
         await module.run(createMessage("!buy"), "!", "buy");
@@ -198,7 +200,7 @@ describe("PrefixCommandModule subcommands", () => {
             hooks: { onBlocked }
         });
         const client = createClient();
-        client.globals.app.commandLogging = false;
+        client.commandLogging = false;
         module.inject(client);
 
         await module.dispatch(createMessage("!buy frame"), "!", "buy");
@@ -279,14 +281,14 @@ describe("PrefixCommandModule hook resolution", () => {
         const execute = vi.fn();
         const module = new PrefixCommandModule({ name: "buy", execute, hooks: { before: gate("module") } });
         const client = createClient();
-        client.globals.hooks = { before: gate("shared"), prefix: { before: gate("prefix") } };
+        client.hooks = { before: gate("shared"), prefix: { before: gate("prefix") } };
         module.inject(client);
 
         await module.run(createMessage("!buy"), "!", "buy");
         expect(calls).toEqual(["shared", "prefix", "module"]);
 
         calls.length = 0;
-        client.globals.hooks.before = gate("shared", false);
+        client.hooks.before = gate("shared", false);
         await module.run(createMessage("!buy"), "!", "buy");
         expect(calls).toEqual(["shared"]);
         expect(execute).toHaveBeenCalledOnce();
@@ -296,8 +298,8 @@ describe("PrefixCommandModule hook resolution", () => {
         const execute = vi.fn();
         const module = new PrefixCommandModule({ name: "buy", execute });
         const client = createClient();
-        client.globals.app.commandLogging = false;
-        client.globals.hooks = { before: () => false };
+        client.commandLogging = false;
+        client.hooks = { before: () => false };
         module.inject(client);
 
         await module.dispatch(createMessage("!buy"), "!", "buy");
@@ -314,7 +316,7 @@ describe("PrefixCommandModule hook resolution", () => {
                 Record<string, unknown>
             >;
             const client = createClient();
-            client.globals.hooks = scopes.shared as GlobalCommandHooks;
+            client.hooks = scopes.shared as GlobalCommandHooks;
             scopes.shared.prefix = scopes.prefix;
             const message = createMessage("!buy");
 
@@ -389,7 +391,7 @@ describe("PrefixCommandModule default replies", () => {
 
         const module2 = new PrefixCommandModule({ name: "buy", environment: "production", execute: () => {} });
         const client = createClient();
-        Object.assign(client, { $devMode: true });
+        Object.assign(client, { devMode: true });
         module2.inject(client);
         const message = createMessage("!buy");
         await module2.run(message, "!", "buy");
@@ -405,7 +407,7 @@ describe("PrefixCommandModule default replies", () => {
             }
         });
         const client = createClient();
-        client.globals.app.commandLogging = false;
+        client.commandLogging = false;
         module.inject(client);
         const message = createMessage("!buy");
         vi.mocked(message.reply).mockRejectedValue(new Error("Missing Permissions"));

@@ -186,7 +186,7 @@ export class CommandManager {
 
         // --- Command Payloads ---
         const commands = this.getAllAppCommands(options)
-            .filter(command => command.registration.global && canRun(command, this.client.$devMode))
+            .filter(command => command.registration.global && canRun(command, this.client.devMode))
             .map(command => this.prepareCommand(command.builder.toJSON(), "global"));
         if (!commands.length && !prune) {
             this.client.logger.module(COMMAND_MANAGER_LOGGER, "✖ There are no app commands to push");
@@ -241,7 +241,7 @@ export class CommandManager {
             .map(c => ({ targets: getRegistrationGuildIds(c.registration.guilds), command: c }))
             .filter(c => explicit || c.targets);
         const prepared = scoped
-            .filter(c => canRun(c.command, this.client.$devMode))
+            .filter(c => canRun(c.command, this.client.devMode))
             .map(c => ({ targets: c.targets, command: this.prepareCommand(c.command.builder.toJSON(), "guild") }));
         // A guild named only by a module that cannot run is still visited, so a full sync prunes that module there
         const guildIds = explicit ? options.guilds! : [...new Set(scoped.flatMap(c => [...c.targets!]))];

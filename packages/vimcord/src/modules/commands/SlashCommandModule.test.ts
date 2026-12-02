@@ -11,7 +11,9 @@ function createClient() {
     return {
         isReady: () => true,
         logger: { debug: vi.fn(), error: vi.fn(), warn: vi.fn(), commandUsed: vi.fn(), options: { verbose: false } },
-        globals: { hooks: undefined, app: defaultAppGlobals(), staff: STAFF_DEFAULTS }
+        ...defaultAppGlobals(),
+        staff: STAFF_DEFAULTS,
+        hooks: undefined
     } as any;
 }
 
@@ -306,7 +308,7 @@ describe("SlashCommandModule default replies", () => {
             execute: () => {}
         });
         const client = createClient();
-        Object.assign(client, { $devMode: true });
+        Object.assign(client, { devMode: true });
         module.inject(client);
         const interaction = createRepliable();
 
