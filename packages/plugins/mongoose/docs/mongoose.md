@@ -13,6 +13,7 @@ const database = new MongoosePlugin({ connectOptions: { maxPoolSize: 10 } });
 | `uri` | MongoDB connection URI | `MONGO_URI_DEV` in dev mode, else `MONGO_URI` |
 | `connectOptions` | Passed to `mongoose.connect()` | Mongoose defaults, except `serverSelectionTimeoutMS: 10_000` |
 | `maxRetries` | Retries after a failed initial connection, with exponential backoff; `0` fails on the first error | `3` |
+| `initModels` | Once connected, compiles every imported schema's model and waits for its collection and indexes, so an index error fails startup. `withMongoose` and `createTestDatabase` do the same | `true` |
 
 - A failed initial connection aborts `login()` once the retries run out.
 - If the plugin's connection is already open when it installs (from `withMongoose` or `createTestDatabase`), it reuses it and leaves it open on uninstall. Otherwise `client.destroy()` disconnects cleanly.
@@ -41,7 +42,7 @@ type UserRecord = InferDoc<typeof Users>;
 - `createMongoSchema(collection, definition, options?)` returns a `MongoSchemaBuilder` while preserving literal field and option inference. Options are Mongoose's `SchemaOptions` (`versionKey` defaults to `false`) plus optional `cache`.
 - `schema` exposes the Mongoose `Schema` for middleware, virtuals, and plugins; `index(fields, options?)` delegates to `schema.index()` and returns `this`.
 - `model` compiles lazily on first access or query, on the active connection: the `withMongoose` or test database connection, otherwise the client's installed `MongoosePlugin`. It throws when there is neither. Each connection gets its own compiled model. Configure indexes and middleware before first access.
-- Background index build failures are logged with the collection name and do not abort boot; call `await Users.model.init()` when startup must fail on an index error.
+- Schemas imported before the plugin installs are initialized during `login()` (see `initModels`), so an index build failure, such as a unique index over existing duplicates, aborts boot. Schemas imported later, or every schema with `initModels: false`, compile lazily and only log background index failures; call `await Users.model.init()` when one of those must fail on an index error.
 
 ## Reads and writes
 
@@ -71,13 +72,14 @@ await Users.updateOne({ userId: USER_ID }, { $inc: { points: 5 } });
 | `updateOne(filter, update, options?)` | Updates one doc and returns MongoDB write counts only (no document read) |
 | `updateAll(filter, update, options?)` | Updates all matches and returns MongoDB write counts |
 | `delete(filter, options?)` / `deleteAll(filter, options?)` | Deletes one or all matches and returns MongoDB delete result |
+| `fetchAndDelete(filter, options?)` | Atomically deletes the first match (by `sort`) and returns it lean and projected, or `null`; takes `sort`, `projection`, `collation`, and `session` |
 | `aggregate<Result>(pipeline, options?)` | Runs an aggregation pipeline |
 | `bulkWrite(ops, options?)` / `bulkSave(docs, options?)` | Runs bulk operations or saves hydrated documents in one command |
 
 Key behavior notes:
 
 - **Lean by default**: `fetch`, `fetchAll`, `fetchLatest`, `update`, and `upsert` return plain objects unless `lean: false` (skipping virtuals, getters, and transforms). `create` and `insertMany` always return hydrated documents.
-- **Projections**: pass `options.projection` on `fetch`, `fetchAll`, `fetchLatest`, `update`, and `upsert`. A literal object projection (`{ points: 1 }` or `{ points: 0 }`) narrows the lean return type automatically; string/dotted/operator projections or `populate` keep the full document type. Projected reads skip the cache.
+- **Projections**: pass `options.projection` on `fetch`, `fetchAll`, `fetchLatest`, `update`, and `upsert`. A literal object projection (`{ points: 1 }` or `{ points: 0 }`) narrows the lean return type automatically; string/dotted/operator projections or `populate` keep the full document type. Simple projections can be served from the read cache (see below).
 - **Update validators**: `runValidators: true` is enabled on `database.mongoose`, so `update`, `upsert`, `updateOne`, and `updateAll` validate named update paths (override with `runValidators: false` per call or `database.mongoose.set("runValidators", false)` before login). Pipeline updates, `$inc`, and `bulkWrite` updates are not validated by Mongoose.
 - **Estimated counts**: `count()` with no filter (or `{}`), no session, and no options beyond `maxTimeMS`/`comment` uses `estimatedDocumentCount()`. Pass `{ _id: { $exists: true } }` when you need an exact count or `countDocuments` middleware.
 - **Pipelines and pagination**: `update`, `updateOne`, and `updateAll` accept aggregation update pipelines (not cast to the schema). For paginated queries, pass `{ sort, skip, limit }` to `fetchAll` and call `count` separately, or use `Users.model` for cursor queries.
@@ -106,11 +108,12 @@ Opt in via schema options: `{ cache: { key: "userId", ttl: 60_000 } }`.
 | --- | --- | --- |
 | `key` | Schema path to key on (`_id`, top-level field, or dotted path), validated at compile and construction time | Required |
 | `ttl` | Entry lifetime in milliseconds | Required |
-| `maxEntries` | Maximum cached documents (evicts oldest insertion first) | `1000` |
+| `maxEntries` | Maximum cached documents. Eviction is FIFO, not LRU: the oldest insertion goes first and reads don't refresh an entry | `1000` |
 
-- **What is cached**: only full lean `fetch({ [key]: value })` hits with no extra options (`session: null` is allowed). Misses are never cached. `exists({ [key]: value })` returns `true` immediately on a warm hit. Concurrent matching reads share one query.
+- **What is cached**: only lean `fetch({ [key]: value })` reads with no extra options (`session: null` is allowed) besides a simple `projection`. Misses are never cached. `exists({ [key]: value })` returns `true` immediately on a warm hit, under the same option rule. Concurrent matching reads share one query.
+- **Projected reads**: a projection is served from the cache when it is a plain object of `0`/`1`/`true`/`false` flags over top-level schema fields, all including or all excluding (apart from `_id`), and the schema has no `select: false` path. A miss loads the whole document, sharing the request with concurrent full reads, and a hit returns a fresh frozen pick or omit of the cached document with the same keys MongoDB would return. Dotted paths, operators (`$elemMatch`, `$slice`, `$meta`), string projections, and `populate` query MongoDB directly.
 - **Frozen entries**: cached plain objects and arrays are deep-frozen (Date, ObjectId, Decimal128, and Buffer stay unfrozen) and typed with readonly top-level fields. Copy before mutating (`{ ...user, points: user.points + 1 }`).
-- **Invalidation**: builder writes invalidate completed and in-flight reads. Updates/deletes pinned to a key (direct value or `$eq`, no collation, and key unchanged) and `create`/`insertMany` with readable key values invalidate only affected keys; broader writes, schema setters on the key path (`lowercase`, `trim`, custom `set`), `bulkWrite`/`bulkSave`, and `$out`/`$merge` pipelines clear the whole cache.
+- **Invalidation**: builder writes invalidate completed and in-flight reads. Updates/deletes pinned to a key (direct value or `$eq`, no collation, and key unchanged) and `create`/`insertMany` with readable key values invalidate only affected keys; broader writes, schema setters on the key path (`lowercase`, `trim`, custom `set`), `bulkWrite`/`bulkSave`, and `$out`/`$merge` pipelines clear the whole cache. `fetchAndDelete` with an unpinned filter clears the deleted document's key, or the whole cache when its projection drops the key.
 - **Lifecycle**: raw `model` writes and `doc.save()` bypass builder invalidation. Uninstalling the plugin (on `client.destroy()`), leaving `withMongoose`, switching connections, and `db.reset()` all clear every cache.
 
 ## Transactions

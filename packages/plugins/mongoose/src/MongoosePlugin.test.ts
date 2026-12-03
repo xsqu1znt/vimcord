@@ -4,6 +4,7 @@ import { Vimcord } from "vimcord";
 import { createTestBot } from "vimcord/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MongoosePlugin } from "./MongoosePlugin.js";
+import { BUILDERS } from "./registry.js";
 
 let client: Vimcord | undefined;
 let bot: TestBot | undefined;
@@ -63,5 +64,26 @@ describe("initial MongoDB connection", () => {
         await expect(createTestBot({ plugins: [plugin] })).rejects.toThrow("MongoDB initial connection failed");
         expect(connect).toHaveBeenCalledOnce();
         expect(() => new MongoosePlugin({ maxRetries: -1 })).toThrow(/maxRetries must be a non-negative integer/);
+    });
+});
+
+describe("initModels", () => {
+    it("initializes registered models on install, failing login when one rejects, unless initModels is false", async () => {
+        const init = vi.fn().mockRejectedValue(new Error("E11000 duplicate key error"));
+        const builder = { collection: "broken", modelFor: () => ({ init }), reset: () => {} };
+        BUILDERS.add(builder);
+        try {
+            const plugin = new MongoosePlugin({ uri: "mongodb://mock.invalid/test", maxRetries: 0 });
+            vi.spyOn(plugin.mongoose, "connect").mockResolvedValue(plugin.mongoose);
+            await expect(createTestBot({ plugins: [plugin] })).rejects.toThrow("E11000 duplicate key error");
+            expect(init).toHaveBeenCalledOnce();
+
+            const optedOut = new MongoosePlugin({ uri: "mongodb://mock.invalid/test", initModels: false });
+            vi.spyOn(optedOut.mongoose, "connect").mockResolvedValue(optedOut.mongoose);
+            bot = await createTestBot({ plugins: [optedOut] });
+            expect(init).toHaveBeenCalledOnce();
+        } finally {
+            BUILDERS.delete(builder);
+        }
     });
 });

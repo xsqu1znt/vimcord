@@ -48,7 +48,7 @@ await client.login();
 - Missing or cyclic plugin dependencies throw in the constructor. Failed plugin or module startup unloads acquired resources and aborts `login()` so it can be retried.
 - Settings live flat on the instance (`client.name`, `client.devMode`, `client.verbose`, `client.staff`, `client.hooks`, etc.). Updating `client.devMode` syncs UX colors; updating `client.verbose` updates `client.logger`.
 - `await client.awaitReady(timeout = 60_000)` resolves to `true` once ready or `false` on timeout.
-- `client.fetchGuild(idOrOptions)` and `client.fetchUser(user)` check cache before hitting Discord, returning `null` on miss/error.
+- `client.fetchGuild(idOrOptions)` and `client.fetchUser(user)` check cache before hitting Discord. They return `null` only for empty input or a lookup Discord rejects as unknown (`UnknownGuild` or `MissingAccess`, `UnknownUser`); rate limits, outages, and other errors are thrown. The root `fetchMember(guild, member)` and `fetchRole(guild, role)` follow the same rule with `UnknownMember`/`UnknownUser` and `UnknownRole`.
 
 ## Command sync
 
@@ -88,7 +88,7 @@ const staff: StaffOptions = {
 | `roles` | Role IDs checked in `guildId` (requires `guildId`) | `[]` |
 | `guildId` | Guild used for staff roles and `access.roles` fallbacks | `null` |
 
-`client.isBotStaff(userId)` checks `staff.users`, then `staff.roles` via `client.getStaffGuildRoleIds(userId)` (which uses Discord.js member cache and deduplicates concurrent fetches). Staff is granted per command via `access: { staff: true }` and does not bypass hard restrictions.
+`client.isBotStaff(user)` takes a user ID or a `GuildMember`. It checks `staff.users`, then `staff.roles`: a member of the staff guild is read from its cached roles with no fetch; anything else goes through `client.getStaffGuildRoleIds(userId)`, which uses the Discord.js member cache and deduplicates concurrent fetches. That lookup remembers a user Discord reports as not in the staff guild for a minute; a transient Discord error returns `[]` for that call only, so staff checks fail closed without caching the miss. Staff is granted per command via `access: { staff: true }` and does not bypass hard restrictions.
 
 ## Status
 

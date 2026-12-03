@@ -1,10 +1,9 @@
 import type { MongoMemoryReplSet } from "mongodb-memory-server-core";
-import type { RegisteredBuilder } from "../registry.js";
 
 import { closeStandalone, openStandalone } from "../connection.js";
 import { MongoosePlugin } from "../MongoosePlugin.js";
 import { MongoosePluginError } from "../MongoosePluginError.js";
-import { BUILDERS, resetBuilders } from "../registry.js";
+import { initBuilders, resetBuilders } from "../registry.js";
 
 /** A connected database for tests, shared by schemas, transactions, and any bot it's passed to. */
 export interface TestDatabase {
@@ -48,18 +47,6 @@ export async function createTestDatabase(options: { uri?: string } = {}): Promis
     const { uri, server } = await openServer(options.uri);
     // A test database should fail at once, not back off for seconds.
     const plugin = new MongoosePlugin({ uri, maxRetries: 0 });
-    // Builders imported after this call are set up on the next reset().
-    const ready = new Set<RegisteredBuilder>();
-
-    /** Creates the collection and indexes of every builder not set up yet; a transaction can't create a collection with an index build. */
-    async function initBuilders(): Promise<void> {
-        for (const builder of BUILDERS) {
-            if (ready.has(builder)) continue;
-            await builder.modelFor(plugin).init();
-            ready.add(builder);
-        }
-    }
-
     async function stop(): Promise<void> {
         closeStandalone(plugin);
         resetBuilders();
@@ -73,7 +60,8 @@ export async function createTestDatabase(options: { uri?: string } = {}): Promis
     try {
         openStandalone(plugin);
         await plugin.connect();
-        await initBuilders();
+        // A transaction can't create a collection with an index build, so every collection and index exists up front.
+        await initBuilders(plugin);
     } catch (error) {
         await stop();
         throw error;
@@ -88,7 +76,8 @@ export async function createTestDatabase(options: { uri?: string } = {}): Promis
             const collections = await db.collections();
             await Promise.all(collections.map(c => c.deleteMany({})));
             resetBuilders();
-            await initBuilders();
+            // Builders imported after this database was created are set up here; `init()` is a no-op for the rest.
+            await initBuilders(plugin);
         },
         stop
     };
