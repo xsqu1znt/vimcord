@@ -52,6 +52,6 @@ Configure under `client` option `ux.prompt`:
 | `prompt.defaultTitle` | `"Confirmation Required"` |
 | `prompt.defaultDescription` | `"Please confirm or reject this action."` |
 | `prompt.buttons.confirm` / `.reject` | Green `"Confirm"` / Red `"Reject"` buttons |
-| `prompt.highlightSelectedButton` | `false` (when `true`, dims unchosen decision buttons on `"disable"` cleanup) |
+| `prompt.highlightSelectedButton` | `false` (when `true`, dims unchosen decision buttons on `"disable"` cleanup; a chosen gray confirm turns green and a chosen gray reject turns red) |
 
 Use [BetterModal](modal.md) when you need text input or select menus.

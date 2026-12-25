@@ -101,7 +101,10 @@ function getButtonCustomId(button: ButtonBuilder): string | null {
     return typeof customId === "string" ? customId : null;
 }
 
-/** Colors the chosen prompt button; shared resolution disables the resulting component tree. */
+/**
+ * Colors the chosen prompt button; shared resolution disables the resulting component tree.
+ * A chosen confirm or reject button keeps its own color, unless it's gray like the dimmed ones.
+ */
 function highlightPromptComponents(
     components: NonNullable<MessageEditOptions["components"]>,
     pressedCustomId: string | null
@@ -116,7 +119,14 @@ function highlightPromptComponents(
             ...data,
             components: data.components.map(c => {
                 const isDecision = c.custom_id === PROMPT_CUSTOM_IDS.confirm || c.custom_id === PROMPT_CUSTOM_IDS.reject;
-                if (c.custom_id === pressedCustomId) return isDecision ? c : { ...c, style: ButtonStyle.Primary };
+                if (c.custom_id === pressedCustomId) {
+                    if (!isDecision) return { ...c, style: ButtonStyle.Primary };
+                    if (c.style !== ButtonStyle.Secondary) return c;
+                    return {
+                        ...c,
+                        style: c.custom_id === PROMPT_CUSTOM_IDS.confirm ? ButtonStyle.Success : ButtonStyle.Danger
+                    };
+                }
                 return pressedCustomId !== null && isDecision ? { ...c, style: ButtonStyle.Secondary } : c;
             })
         };
