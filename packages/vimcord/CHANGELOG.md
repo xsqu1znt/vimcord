@@ -1,5 +1,11 @@
 # vimcord
 
+## 5.1.5
+
+### Patch Changes
+
+- [#65](https://github.com/xsqu1znt/vimcord/pull/65) [`a35645d`](https://github.com/xsqu1znt/vimcord/commit/a35645d8fa135ac80dc034c86788045014e9e244) Thanks [@xsqu1znt](https://github.com/xsqu1znt)! - With `ux.prompt.highlightSelectedButton` on, a pressed confirm or reject button styled `ButtonStyle.Secondary` now turns green or red. It used to stay gray and look the same as the dimmed button next to it. Buttons in any other style keep their own color.
+
 ## 5.1.4
 
 ### Patch Changes
