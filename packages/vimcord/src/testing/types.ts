@@ -98,8 +98,8 @@ export interface InteractionTurn extends Turn {
     followUp(): Promise<Message>;
 }
 
-/** Values `submit` accepts per modal field: text, select values, a radio choice, a checkbox, or uploaded files. */
-export type TestModalValue = string | string[] | boolean | null | TestAttachment[];
+/** Values `submit` accepts per modal field: text, color integer, select values, a radio choice, a checkbox, or uploaded files. */
+export type TestModalValue = string | number | string[] | boolean | null | TestAttachment[];
 
 /** A member of the test guild who sends messages, clicks components, submits modals, and runs app commands. */
 export interface TestUser {

@@ -61,6 +61,12 @@ export type {
     BetterContainerOptions,
     BetterContainerSectionOptions,
     BetterContainerMediaItem,
+    BetterContainerThumbnailOptions,
+    BetterContainerOverflowMenuItem,
+    BetterContainerOverflowMenuGroup,
+    BetterContainerOverflowMenuResolvable,
+    BetterContainerCollapsibleBody,
+    BetterContainerCollapsibleItem,
     BetterContainerSeparatorOptions
 } from "./ux/BetterContainer.js";
 export { BetterEmbed } from "./ux/betterEmbed.js";

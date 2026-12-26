@@ -21,6 +21,8 @@ interface RawComponent {
     components?: RawComponent[];
     component?: RawComponent;
     accessory?: RawComponent;
+    groups?: { components?: RawComponent[] }[];
+    items?: { components?: RawComponent[] }[];
 }
 
 /** Raw `resolved` data for an interaction, keyed like Discord's. */
@@ -60,6 +62,16 @@ function* walk(components: readonly RawComponent[]): Generator<RawComponent> {
         if (component.components) yield* walk(component.components);
         if (component.component) yield* walk([component.component]);
         if (component.accessory) yield* walk([component.accessory]);
+        if (component.groups) {
+            for (const group of component.groups) {
+                if (group.components) yield* walk(group.components);
+            }
+        }
+        if (component.items) {
+            for (const item of component.items) {
+                if (item.components) yield* walk(item.components);
+            }
+        }
     }
 }
 
@@ -112,7 +124,9 @@ export function componentClickData(
     resolve: ResolveIds
 ): Record<string, unknown> {
     const clickable = [...walk((message.components ?? []) as RawComponent[])].filter(
-        c => c.custom_id !== undefined && (c.type === ComponentType.Button || SELECT_KINDS.has(c.type))
+        c =>
+            c.custom_id !== undefined &&
+            (c.type === ComponentType.Button || c.type === ComponentType.MenuActionItem || SELECT_KINDS.has(c.type))
     );
     const component = clickable.find(c => c.custom_id === customId);
     const label = `\`${customId}\` on message ${message.id}`;
@@ -123,8 +137,11 @@ export function componentClickData(
     }
     if (component.disabled) fail(`${label} is disabled`);
 
-    if (component.type === ComponentType.Button) {
-        if (values) fail(`${label} is a button, so it takes no values`);
+    if (component.type === ComponentType.Button || component.type === ComponentType.MenuActionItem) {
+        if (values) {
+            const kind = component.type === ComponentType.Button ? "a button" : "a menu action item";
+            fail(`${label} is ${kind}, so it takes no values`);
+        }
         return { custom_id: customId, component_type: component.type };
     }
     if (!values) fail(`${label} is a select menu; pass the values to pick`);
@@ -170,6 +187,17 @@ function submitField(
             );
             if (typeof value === "string") checkChoices(label, component, [value]);
             return { ...base, value: value ?? null };
+        case ComponentType.ColorPicker: {
+            const isColor = typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff;
+            const allowsNull = component.required === false;
+            expect(
+                isColor || (allowsNull && (value === undefined || value === null)),
+                allowsNull
+                    ? "color picker, so it takes a 24-bit RGB integer or null"
+                    : "required color picker, so it takes a 24-bit RGB integer"
+            );
+            return { ...base, value: value ?? null };
+        }
         case ComponentType.FileUpload: {
             const files = (value ?? []) as TestAttachment[];
             expect(Array.isArray(files) && files.every(f => typeof f === "object"), "file upload, so it takes attachments");
