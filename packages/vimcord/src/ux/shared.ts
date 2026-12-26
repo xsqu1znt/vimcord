@@ -139,10 +139,11 @@ const INTERACTIVE_COMPONENT_TYPES = new Set<ComponentType>([
     ComponentType.UserSelect,
     ComponentType.RoleSelect,
     ComponentType.MentionableSelect,
-    ComponentType.ChannelSelect
+    ComponentType.ChannelSelect,
+    ComponentType.MenuActionItem
 ]);
 
-/** Disables interactive components anywhere in the tree: action rows, nested containers, and section button accessories. */
+/** Disables interactive components anywhere in the tree: action rows, overflow menus, containers, collapsibles, and section accessories. */
 function disableComponent(component: ComponentLike): ComponentLike {
     if (component.type === ComponentType.ActionRow) {
         return { ...component, components: (component.components as ComponentLike[]).map(disableComponent) };
@@ -152,8 +153,28 @@ function disableComponent(component: ComponentLike): ComponentLike {
         return { ...component, disabled: true };
     }
 
+    if (component.type === ComponentType.OverflowMenu) {
+        return {
+            ...component,
+            groups: (component.groups as { components: ComponentLike[] }[]).map(group => ({
+                ...group,
+                components: group.components.map(disableComponent)
+            }))
+        };
+    }
+
     if (component.type === ComponentType.Container) {
         return { ...component, components: (component.components as ComponentLike[]).map(disableComponent) };
+    }
+
+    if (component.type === ComponentType.Collapsible) {
+        return {
+            ...component,
+            items: (component.items as { components: ComponentLike[] }[]).map(item => ({
+                ...item,
+                components: item.components.map(disableComponent)
+            }))
+        };
     }
 
     if (component.type === ComponentType.Section) {
@@ -164,9 +185,13 @@ function disableComponent(component: ComponentLike): ComponentLike {
     return component;
 }
 
-/** Removes interactive components anywhere in the tree while preserving noninteractive content. A section's accessory is required by Discord's API and cannot be deleted outright, so a button accessory is disabled instead of removed to keep the section valid. */
+/** Removes interactive components anywhere in the tree while preserving noninteractive content. A section's accessory is required by Discord's API and cannot be deleted outright, so interactive accessories (buttons and overflow menus) are disabled instead to keep the section valid. */
 function clearComponent(component: ComponentLike): ComponentLike | null {
-    if (component.type === ComponentType.ActionRow || INTERACTIVE_COMPONENT_TYPES.has(component.type)) {
+    if (
+        component.type === ComponentType.ActionRow ||
+        component.type === ComponentType.OverflowMenu ||
+        INTERACTIVE_COMPONENT_TYPES.has(component.type)
+    ) {
         return null;
     }
 
@@ -177,10 +202,18 @@ function clearComponent(component: ComponentLike): ComponentLike | null {
         return { ...component, components: children };
     }
 
+    if (component.type === ComponentType.Collapsible) {
+        const items = (component.items as { components: ComponentLike[] }[])
+            .map(item => ({
+                ...item,
+                components: item.components.map(clearComponent).filter((c): c is ComponentLike => c !== null)
+            }))
+            .filter(item => item.components.length > 0);
+        return items.length ? { ...component, items } : null;
+    }
+
     if (component.type === ComponentType.Section) {
-        const accessory = component.accessory as ComponentLike;
-        const clearedAccessory = accessory.type === ComponentType.Button ? { ...accessory, disabled: true } : accessory;
-        return { ...component, accessory: clearedAccessory };
+        return { ...component, accessory: disableComponent(component.accessory as ComponentLike) };
     }
 
     return component;

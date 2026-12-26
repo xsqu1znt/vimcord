@@ -70,6 +70,82 @@ describe("handleResolveAction disable", () => {
         });
     });
 
+    it("disables menu action items inside overflow menus and components inside collapsibles", async () => {
+        const message = createMessage([
+            {
+                type: ComponentType.Container,
+                components: [
+                    {
+                        type: ComponentType.Section,
+                        components: [{ type: ComponentType.TextDisplay, content: "header" }],
+                        accessory: {
+                            type: ComponentType.OverflowMenu,
+                            groups: [
+                                {
+                                    label: "Actions",
+                                    components: [
+                                        { type: ComponentType.MenuActionItem, custom_id: "edit", label: "Edit" },
+                                        {
+                                            type: ComponentType.MenuActionItem,
+                                            style: 3,
+                                            url: "https://example.com",
+                                            label: "Docs"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        type: ComponentType.Collapsible,
+                        items: [
+                            {
+                                label: "More",
+                                components: [
+                                    { type: ComponentType.TextDisplay, content: "details" },
+                                    {
+                                        type: ComponentType.ActionRow,
+                                        components: [
+                                            { type: ComponentType.Button, custom_id: "save", disabled: false },
+                                            {
+                                                type: ComponentType.OverflowMenu,
+                                                groups: [
+                                                    {
+                                                        components: [
+                                                            {
+                                                                type: ComponentType.MenuActionItem,
+                                                                custom_id: "reset",
+                                                                label: "Reset"
+                                                            }
+                                                        ]
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]);
+
+        await handleResolveAction(message, "disable");
+
+        const [container] = message.edit.mock.calls[0][0].components;
+        const [section, collapsible] = container.components;
+        expect(section.accessory).not.toHaveProperty("disabled");
+        expect(section.accessory.groups[0].components).toEqual([
+            { type: ComponentType.MenuActionItem, custom_id: "edit", label: "Edit", disabled: true },
+            { type: ComponentType.MenuActionItem, style: 3, url: "https://example.com", label: "Docs", disabled: true }
+        ]);
+        const row = collapsible.items[0].components[1];
+        expect(row.components[0]).toMatchObject({ custom_id: "save", disabled: true });
+        expect(row.components[1]).not.toHaveProperty("disabled");
+        expect(row.components[1].groups[0].components[0]).toMatchObject({ custom_id: "reset", disabled: true });
+    });
+
     it("skips the edit entirely when the message has no components", async () => {
         const message = createMessage([]);
         await handleResolveAction(message, "disable");
@@ -118,6 +194,75 @@ describe("handleResolveAction clear", () => {
         expect(updated).toHaveLength(1);
         expect(updated[0].type).toBe(ComponentType.Container);
         expect(updated[0].components).toEqual([{ type: ComponentType.TextDisplay, content: "keep me" }]);
+    });
+
+    it("disables a section's button or overflow menu accessory on clear, and prunes cleared collapsibles", async () => {
+        const message = createMessage([
+            {
+                type: ComponentType.Container,
+                components: [
+                    {
+                        type: ComponentType.Section,
+                        components: [{ type: ComponentType.TextDisplay, content: "row" }],
+                        accessory: {
+                            type: ComponentType.OverflowMenu,
+                            groups: [{ components: [{ type: ComponentType.MenuActionItem, custom_id: "m", label: "Menu" }] }]
+                        }
+                    },
+                    {
+                        type: ComponentType.Collapsible,
+                        items: [
+                            {
+                                label: "Kept",
+                                components: [
+                                    { type: ComponentType.TextDisplay, content: "stay" },
+                                    {
+                                        type: ComponentType.ActionRow,
+                                        components: [{ type: ComponentType.Button, custom_id: "b" }]
+                                    }
+                                ]
+                            },
+                            {
+                                label: "InteractiveOnly",
+                                components: [
+                                    {
+                                        type: ComponentType.ActionRow,
+                                        components: [{ type: ComponentType.Button, custom_id: "b2" }]
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        type: ComponentType.Collapsible,
+                        items: [
+                            {
+                                label: "AllGone",
+                                components: [
+                                    {
+                                        type: ComponentType.ActionRow,
+                                        components: [{ type: ComponentType.Button, custom_id: "b3" }]
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]);
+
+        await handleResolveAction(message, "clear");
+
+        const [container] = message.edit.mock.calls[0][0].components;
+        expect(container.components).toHaveLength(2);
+        expect(container.components[0].accessory.groups[0].components[0]).toMatchObject({
+            custom_id: "m",
+            disabled: true
+        });
+        expect(container.components[1]).toEqual({
+            type: ComponentType.Collapsible,
+            items: [{ label: "Kept", components: [{ type: ComponentType.TextDisplay, content: "stay" }] }]
+        });
     });
 
     it("disables a section's button accessory instead of deleting it, since Discord requires an accessory", async () => {

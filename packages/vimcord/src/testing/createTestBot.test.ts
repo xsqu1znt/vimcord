@@ -6,9 +6,12 @@ import {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
+    ComponentType,
     DiscordAPIError,
     MessageFlags,
-    SlashCommandBuilder
+    OverflowMenuBuilder,
+    SlashCommandBuilder,
+    ThumbnailSize
 } from "discord.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MessageContextCommandModule } from "@/modules/commands/MessageContextCommandModule.js";
@@ -18,6 +21,7 @@ import { UserContextCommandModule } from "@/modules/commands/UserContextCommandM
 import { EventModule } from "@/modules/EventModule.js";
 import { VimcordPlugin } from "@/plugins/Plugin.js";
 import { BetterCollector } from "@/ux/betterCollector.js";
+import { BetterContainer } from "@/ux/BetterContainer.js";
 import { BetterModal } from "@/ux/betterModal.js";
 import { Paginator } from "@/ux/paginator.js";
 import { promptMessage } from "@/ux/prompt.js";
@@ -600,5 +604,77 @@ describe("Discord emulation", () => {
         await run.done;
 
         expect(results).toEqual(["confirmed"]);
+    });
+
+    it("routes overflow menu clicks inside containers and collapsibles into BetterCollector and submits color picker modals", async () => {
+        const observed: { isMenuActionItem: boolean; primary: number; accent: number | null }[] = [];
+        const dyeCommand = new SlashCommandModule({
+            builder: new SlashCommandBuilder().setName("dye").setDescription("Open dye lab"),
+            execute: async ({ interaction }) => {
+                const container = new BetterContainer({ color: 0x5865f2 })
+                    .addSection({
+                        text: "## Mini Dye Lab",
+                        thumbnail: { url: "https://example.com/swatch.png", size: ThumbnailSize.Small }
+                    })
+                    .addCollapsible({
+                        label: "Actions",
+                        expanded: true,
+                        content: body =>
+                            body.addRow(
+                                new OverflowMenuBuilder({
+                                    groups: [
+                                        {
+                                            label: "Color",
+                                            components: [
+                                                {
+                                                    type: ComponentType.MenuActionItem,
+                                                    customId: "dye:pick",
+                                                    label: "Pick Color"
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                })
+                            )
+                    });
+
+                const message = await container.send(interaction, { withResponse: true });
+                const collector = new BetterCollector(message, { idle: 60_000, max: 1 });
+                collector.on("dye:pick", async click => {
+                    const modal = new BetterModal({ title: "Pick Dye Color" })
+                        .addColorPicker({ customId: "primary", label: "Primary", default: 0x5865f2 })
+                        .addColorPicker({ customId: "accent", label: "Accent", required: false });
+                    const submitted = await modal.showAndAwait(click);
+                    if (!submitted) return;
+                    observed.push({
+                        isMenuActionItem: click.isMenuActionItem(),
+                        primary: submitted.fields.primary,
+                        accent: submitted.fields.accent
+                    });
+                    await submitted.reply({ content: `Picked #${submitted.fields.primary.toString(16)}` });
+                });
+            }
+        });
+
+        const current = await start({ modules: [dyeCommand] });
+        const player = current.user("player");
+        const cmd = await player.command("dye");
+        const message = await cmd.reply();
+        await cmd.done;
+
+        const opened = await player.click(message, "dye:pick");
+        expect(opened.response.type).toBe("modal");
+
+        const submitted = await player.submit(opened, { primary: 0xff00aa });
+        const reply = await submitted.reply();
+        await submitted.done;
+        await opened.done;
+
+        expect(observed).toEqual([{ isMenuActionItem: true, primary: 0xff00aa, accent: null }]);
+        expect(reply.content).toBe("Picked #ff00aa");
+
+        // Collector ended after max: 1 with default onResolve: "disable", disabling the MenuActionItem.
+        await current.until(() => current.requests.some(r => r.kind === "edit" && r.messageId === message.id));
+        await expect(player.click(message, "dye:pick")).rejects.toThrow(/is disabled/);
     });
 });

@@ -177,4 +177,70 @@ describe("BetterModal submission results", () => {
         const modal = new BetterModal().addTextInput({ customId: "a", label: "A" });
         expect(() => modal.addTextInput({ customId: "a", label: "Again" })).toThrow(/Duplicate input customId 'a'/);
     });
+
+    it("serializes and reads color pickers as number when required and number | null when optional", async () => {
+        const getPickedColor = vi.fn((id: string) => {
+            if (id === "primary") return 0;
+            if (id === "explicit") return 0x5865f2;
+            return null;
+        });
+        const submit = {
+            ...createSubmitInteraction(),
+            fields: { getPickedColor } as unknown as ModalSubmitFields
+        };
+        const dynamicRequired: boolean = Math.random() > 2;
+        const modal = new BetterModal({ title: "Dye Lab" })
+            .addColorPicker({ customId: "primary", label: "Primary", default: 0 })
+            .addColorPicker({ customId: "explicit", label: "Explicit", default: 0x5865f2, required: true })
+            .addColorPicker({ customId: "accent", label: "Accent", description: "Optional tint", required: false })
+            .addColorPicker({ customId: "dynamic", label: "Dynamic", required: dynamicRequired });
+
+        const json = modal.toJSON();
+        expect(json.components).toMatchObject([
+            {
+                type: ComponentType.Label,
+                label: "Primary",
+                component: { type: ComponentType.ColorPicker, custom_id: "primary", default: 0 }
+            },
+            {
+                type: ComponentType.Label,
+                label: "Explicit",
+                component: { type: ComponentType.ColorPicker, custom_id: "explicit", default: 0x5865f2, required: true }
+            },
+            {
+                type: ComponentType.Label,
+                label: "Accent",
+                description: "Optional tint",
+                component: { type: ComponentType.ColorPicker, custom_id: "accent", required: false }
+            },
+            {
+                type: ComponentType.Label,
+                label: "Dynamic",
+                component: { type: ComponentType.ColorPicker, custom_id: "dynamic", required: false }
+            }
+        ]);
+
+        const clone = modal.clone();
+        const result = await clone.awaitSubmit(createSource(submit) as never);
+        if (!result) throw new Error("Expected a submission");
+
+        const primary: number = result.fields.primary;
+        const explicit: number = result.fields.explicit;
+        const accent: number | null = result.fields.accent;
+        const dynamic: number | null = result.fields.dynamic;
+        // @ts-expect-error Optional color picker can be null.
+        const _mustBeNullable: number = result.fields.accent;
+        // @ts-expect-error Dynamic required flag can be null.
+        const _dynamicNullable: number = result.fields.dynamic;
+        expect([_mustBeNullable, _dynamicNullable]).toBeDefined();
+
+        expect(primary).toBe(0);
+        expect(explicit).toBe(0x5865f2);
+        expect(accent).toBeNull();
+        expect(dynamic).toBeNull();
+        expect(getPickedColor).toHaveBeenCalledWith("primary", true);
+        expect(getPickedColor).toHaveBeenCalledWith("explicit", true);
+        expect(getPickedColor).toHaveBeenCalledWith("accent", false);
+        expect(getPickedColor).toHaveBeenCalledWith("dynamic", false);
+    });
 });

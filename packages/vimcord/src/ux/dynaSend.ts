@@ -1,6 +1,7 @@
 import type {
     BaseMessageOptions,
     ButtonBuilder,
+    CollapsibleBuilder,
     CommandInteraction,
     ContainerBuilder,
     ForwardOptions,
@@ -77,7 +78,8 @@ export type TriggeredMessage = Message & {
 export type SentMessage<T> = [T] extends [TriggeredSendHandler] ? TriggeredMessage : Message;
 
 export type EmbedResolvable = NonNullable<BaseMessageOptions["embeds"]>[number];
-export type SendableComponent = BetterContainer | ContainerBuilder | ActionRowBuilder<MessageActionRowComponentBuilder>;
+export type SendableComponent =
+    BetterContainer | ContainerBuilder | CollapsibleBuilder | ActionRowBuilder<MessageActionRowComponentBuilder>;
 export type RequiredDynaSendOptions = AtLeastOne<DynaSendOptions, SendableContentKeys>;
 
 /** Message content, delivery overrides, and optional delayed deletion. */

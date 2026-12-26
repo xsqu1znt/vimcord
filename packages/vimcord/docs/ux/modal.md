@@ -36,6 +36,7 @@ Every input method takes its Discord.js component fields plus `label`, optional 
 | `addCheckbox` | `boolean` | |
 | `addCheckboxGroup` | `readonly string[]` | Empty array if nothing selected |
 | `addRadioGroup` | `string \| null` | `null` if nothing selected |
+| `addColorPicker` | `number` (`number \| null` when `required: false`) | 24-bit RGB integer (`0`–`0xFFFFFF`); `required` defaults to `true` |
 | `addUserSelect` | `Collection<Snowflake, User>` | Empty collection if nothing selected |
 | `addRoleSelect` | `Collection<Snowflake, Role \| APIRole>` | Empty collection if nothing selected |
 | `addChannelSelect` | `Collection<Snowflake, ...>` | Empty collection if nothing selected |

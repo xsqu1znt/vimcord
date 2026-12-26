@@ -32,14 +32,14 @@
     },
     "devDependencies": {
         "@types/node": "^26.6.11",
-        "discord.js": "^14.28.1"
+        "discord.js": "^14.29.0"
     },
     "dependencies": {
         "ansis": "^4.5.0",
         "human-id": "^4.2.2"
     },
     "peerDependencies": {
-        "discord.js": "^14.26.4"
+        "discord.js": "^14.29.0"
     },
     "files": [
         "dist",

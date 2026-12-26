@@ -1,6 +1,7 @@
 import type {
     APICheckboxComponent,
     APICheckboxGroupComponent,
+    APIColorPickerComponent,
     APIFileUploadComponent,
     APIModalInteractionResponseCallbackData,
     APIRadioGroupComponent,
@@ -23,6 +24,7 @@ import {
     CheckboxBuilder,
     CheckboxGroupBuilder,
     Collection,
+    ColorPickerBuilder,
     DiscordjsError,
     DiscordjsErrorCodes,
     FileUploadBuilder,
@@ -60,6 +62,7 @@ export type BetterTextInputComponent<Id extends string = string> = ModalInput<Te
 export type BetterCheckboxComponent<Id extends string = string> = ModalInput<APICheckboxComponent, Id>;
 export type BetterCheckboxGroupComponent<Id extends string = string> = ModalInput<APICheckboxGroupComponent, Id>;
 export type BetterRadioGroupComponent<Id extends string = string> = ModalInput<APIRadioGroupComponent, Id>;
+export type BetterColorPickerComponent<Id extends string = string> = ModalInput<APIColorPickerComponent, Id>;
 export type BetterStringSelectComponent<Id extends string = string> = ModalInput<StringSelectMenuComponentData, Id>;
 export type BetterChannelSelectComponent<Id extends string = string> = ModalInput<ChannelSelectMenuComponentData, Id>;
 export type BetterUserSelectComponent<Id extends string = string> = ModalInput<UserSelectMenuComponentData, Id>;
@@ -117,6 +120,7 @@ type AddMethod =
     | "addCheckbox"
     | "addCheckboxGroup"
     | "addRadioGroup"
+    | "addColorPicker"
     | "addChannelSelect"
     | "addUserSelect"
     | "addRoleSelect"
@@ -277,6 +281,26 @@ export class BetterModal<Fields extends object = Record<never, never>> {
             f => f.getRadioGroup(data.customId),
             label => {
                 label.setRadioGroupComponent(new RadioGroupBuilder(rawComponentData(data)));
+            }
+        );
+    }
+
+    /** Adds a color picker whose custom ID becomes a 24-bit RGB integer field (or `number | null` when `required` is `false`). */
+    addColorPicker<const Id extends string>(
+        data: BetterColorPickerComponent<Id> & { required?: true }
+    ): BetterModal<Fields & Record<Id, number>>;
+    addColorPicker<const Id extends string>(
+        data: BetterColorPickerComponent<Id>
+    ): BetterModal<Fields & Record<Id, number | null>>;
+    addColorPicker<const Id extends string>(
+        data: BetterColorPickerComponent<Id>
+    ): BetterModal<Fields & Record<Id, number | null>> {
+        return this.addField(
+            "addColorPicker",
+            data,
+            f => f.getPickedColor(data.customId, data.required !== false),
+            label => {
+                label.setColorPickerComponent(new ColorPickerBuilder(rawComponentData(data)));
             }
         );
     }

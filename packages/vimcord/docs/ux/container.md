@@ -25,8 +25,9 @@ await interaction.reply({ components: [container], flags: MessageFlags.IsCompone
 | `addText(text)` | Add text or conditional lines (same rules as [BetterEmbed](embed.md)) | Empty result adds nothing |
 | `addSeparator({ divider?, spacing? })` | Add separator | `divider: true`, `spacing: 1` |
 | `addMedia(...items)` | Add media gallery (`{ url: string \| string[], spoiler?, description? }`) | `spoiler: false` |
-| `addSection({ text?, button \| thumbnail })` | Add section with a button (`ButtonBuilder` or data) or thumbnail (URL or data) | Raw button defaults to `ButtonStyle.Secondary` |
-| `addRow(...components)` | Add buttons (auto-chunked into rows of 5) or a single select menu | Mixing buttons and selects or >1 select throws |
+| `addSection({ text?, button \| thumbnail \| overflowMenu })` | Add section with a button (`ButtonBuilder` or data), thumbnail (URL, builder, `{ url, size?, description?, spoiler? }`, or API data), or overflow menu (`OverflowMenuBuilder` or data) | Raw button defaults to `ButtonStyle.Secondary` |
+| `addRow(...components)` | Add buttons and/or overflow menus (auto-chunked into rows of 5) or a single select menu | Mixing buttons/overflow menus with selects or >1 select throws |
+| `addCollapsible(...items \| ...builders)` | Add a collapsible from `{ label, description?, expanded?, content: body => ... }` items, `CollapsibleItemBuilder`/API items, or `CollapsibleBuilder`s | `body` exposes `addText`, `addSeparator`, `addMedia`, `addSection`, and `addRow` |
 
 - `send(target, options?)`, `followUp(interaction, options?)`, and `edit(target, options?)` automatically add `MessageFlags.IsComponentsV2` and follow [dynaSend](dyna-send.md) return rules.
 - When passing a container directly to Discord.js `reply()`/`send()`, include `flags: MessageFlags.IsComponentsV2` and omit `content` and `embeds`.
